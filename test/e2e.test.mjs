@@ -280,6 +280,13 @@ describe("demo + settle scripts", () => {
     expect(extras[0].found && extras[0].ok).to.equal(true);
     expect(extras[1].found).to.equal(false); // a mistyped hash is reported, not listed as proof
     expect(receiptsIndex({ deployment, ...ev }).campaigns["1"].settle).to.equal(funded[0].settleTx);
+    // A withdrawal by the campaign creator is found on the token without anyone supplying a hash.
+    const { signCancel } = await import("../sdk/pledge.mjs");
+    const cx = await signCancel({ signer: creator, domain: tokenDomain({ chainId, token: tokenAddr }), nonce: ethers.id("some pledge nonce") });
+    const wtx = await (await token.cancelAuthorization(cx.authorizer, cx.nonce, cx.v, cx.r, cx.s)).wait();
+    const ev2 = await collectEvidence({ provider, deployment: { ...deployment, deployer: await deployer.getAddress() }, chunk: 3 });
+    expect(ev2.withdrawals.map((x) => x.tx)).to.deep.equal([wtx.hash]);
+    expect(renderEvidence({ deployment, ...ev2 })).to.contain("## Pledge withdrawals");
     const md = renderEvidence({ deployment, ...ev, extras });
     expect(md).to.contain("NOT FOUND on this chain");
     expect(md).to.contain(funded[0].settleTx);

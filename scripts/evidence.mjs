@@ -7,6 +7,8 @@ import { ethers } from "ethers";
 import { AEVUM, artifact, makeProvider, root } from "./lib.mjs";
 import { fromUnits } from "../sdk/pledge.mjs";
 
+const CANCELED = ethers.id("AuthorizationCanceled(address,bytes32)");
+
 export async function collectEvidence({ provider, deployment, chunk = 1000, log = () => {} }) {
   const c = new ethers.Contract(deployment.address, artifact("Eranos").abi, provider);
   // Raw call: ethers briefly caches getBlockNumber(), which can hide the newest blocks.
@@ -35,10 +37,21 @@ export async function collectEvidence({ provider, deployment, chunk = 1000, log 
       Object.assign(k, { raised: r.args.raised, settleTx: r.tx, settleBlock: r.block, settleGas: rc?.gasUsed, settleStatus: rc?.status });
     }
   }
-  return { latest, campaigns: [...campaigns.values()] };
+  // Pledge withdrawals happen on the token, not on Eranos, so find them there: AuthorizationCanceled events
+  // from any address that created or backed a campaign here. (The event does not name a campaign.)
+  const known = new Set([deployment.deployer, ...rows.filter((r) => r.name === "CampaignCreated").map((r) => r.args.creator), ...rows.filter((r) => r.name === "PledgeAccepted" || r.name === "PledgeSkipped").map((r) => r.args.from)].filter(Boolean).map((a) => a.toLowerCase()));
+  const withdrawals = [];
+  if (known.size) {
+    const topics = [CANCELED, [...known].map((a) => ethers.zeroPadValue(a, 32))];
+    for (let from = deployment.blockNumber; from <= latest; from += chunk) {
+      const to = Math.min(from + chunk - 1, latest);
+      for (const l of await provider.getLogs({ address: deployment.token, topics, fromBlock: from, toBlock: to })) {
+        withdrawals.push({ by: ethers.getAddress("0x" + l.topics[1].slice(26)), tx: l.transactionHash, block: l.blockNumber });
+      }
+    }
+  }
+  return { latest, campaigns: [...campaigns.values()], withdrawals };
 }
-
-const CANCELED = ethers.id("AuthorizationCanceled(address,bytes32)");
 
 /** Checks hand-supplied transactions against the chain, so a mistyped or failed hash cannot be listed as evidence. */
 export async function verifyExtras({ provider, deployment, extras }) {
@@ -59,7 +72,7 @@ export function receiptsIndex({ deployment, latest, campaigns }) {
     campaigns: Object.fromEntries(campaigns.map((k) => [k.id, { create: k.createTx ?? null, settle: k.settleTx ?? null, cancel: k.cancelTx ?? null }])) };
 }
 
-export function renderEvidence({ deployment, latest, campaigns, extras = [], explorer = AEVUM.explorer }) {
+export function renderEvidence({ deployment, latest, campaigns, withdrawals = [], extras = [], explorer = AEVUM.explorer }) {
   const tx = (h) => (h ? `[\`${h}\`](${explorer}/tx/${h})` : "-");
   const out = [
     "# On-chain evidence",
@@ -80,6 +93,11 @@ export function renderEvidence({ deployment, latest, campaigns, extras = [], exp
   }
   if (!campaigns.length) out.push("| - | - | no campaigns found | - | - | - | - |");
   out.push("", "Each settle transaction pulls every pledge from its backer and pays the creator in the same transaction.", "");
+  if (withdrawals.length) {
+    out.push("## Pledge withdrawals", "", "A backer cancels a signed pledge on the token itself (`cancelAuthorization`). Found by scanning the token's logs for addresses that created or backed a campaign here.", "", "| Withdrawn by | Block | Transaction |", "|---|---|---|");
+    for (const w of withdrawals) out.push(`| \`${w.by}\` | ${w.block} | ${tx(w.tx)} |`);
+    out.push("");
+  }
   if (extras.length) {
     out.push("## Other transactions", "", "Added by hand, then checked against the chain by this script.", "", "| What | On-chain check | Block | Gas | Transaction |", "|---|---|---|---|---|");
     for (const x of extras) out.push(x.found
