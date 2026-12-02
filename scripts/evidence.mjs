@@ -38,7 +38,28 @@ export async function collectEvidence({ provider, deployment, chunk = 1000, log 
   return { latest, campaigns: [...campaigns.values()] };
 }
 
-export function renderEvidence({ deployment, latest, campaigns, explorer = AEVUM.explorer }) {
+const CANCELED = ethers.id("AuthorizationCanceled(address,bytes32)");
+
+/** Checks hand-supplied transactions against the chain, so a mistyped or failed hash cannot be listed as evidence. */
+export async function verifyExtras({ provider, deployment, extras }) {
+  const out = [];
+  for (const x of extras) {
+    const rc = await provider.getTransactionReceipt(x.hash);
+    if (!rc) { out.push({ ...x, found: false }); continue; }
+    const withdrawal = rc.logs.find((l) => l.address.toLowerCase() === deployment.token.toLowerCase() && l.topics[0] === CANCELED);
+    out.push({ ...x, found: true, ok: rc.status === 1, block: rc.blockNumber, gas: rc.gasUsed, to: rc.to,
+      what: withdrawal ? `pledge withdrawn on the token by ${ethers.getAddress("0x" + withdrawal.topics[1].slice(26))}` : rc.to?.toLowerCase() === deployment.address.toLowerCase() ? "call to Eranos" : "other" });
+  }
+  return out;
+}
+
+/** Small machine-readable index the web page uses to link settled campaigns to their transactions. */
+export function receiptsIndex({ deployment, latest, campaigns }) {
+  return { contract: deployment.address, chainId: deployment.chainId, block: latest,
+    campaigns: Object.fromEntries(campaigns.map((k) => [k.id, { create: k.createTx ?? null, settle: k.settleTx ?? null, cancel: k.cancelTx ?? null }])) };
+}
+
+export function renderEvidence({ deployment, latest, campaigns, extras = [], explorer = AEVUM.explorer }) {
   const tx = (h) => (h ? `[\`${h}\`](${explorer}/tx/${h})` : "-");
   const out = [
     "# On-chain evidence",
@@ -55,10 +76,17 @@ export function renderEvidence({ deployment, latest, campaigns, explorer = AEVUM
   ];
   for (const k of campaigns) {
     const outcome = k.settleTx ? `Funded, ${fromUnits(k.raised)} paid to creator` : k.cancelTx ? "Cancelled" : "Open (not settled)";
-    out.push(`| ${k.id} | ${k.goal !== undefined ? fromUnits(k.goal) : "?"} | ${outcome} | ${k.accepted} / ${k.skipped} | ${k.settleGas ?? "-"} | ${tx(k.createTx)} | ${tx(k.settleTx)} |`);
+    out.push(`| ${k.id} | ${k.goal !== undefined ? fromUnits(k.goal) : "?"} | ${outcome} | ${k.accepted} / ${k.skipped} | ${k.settleGas ?? "-"} | ${tx(k.createTx)} | ${k.settleTx ? tx(k.settleTx) : k.cancelTx ? "cancelled in " + tx(k.cancelTx) : "-"} |`);
   }
   if (!campaigns.length) out.push("| - | - | no campaigns found | - | - | - | - |");
   out.push("", "Each settle transaction pulls every pledge from its backer and pays the creator in the same transaction.", "");
+  if (extras.length) {
+    out.push("## Other transactions", "", "Added by hand, then checked against the chain by this script.", "", "| What | On-chain check | Block | Gas | Transaction |", "|---|---|---|---|---|");
+    for (const x of extras) out.push(x.found
+      ? `| ${x.label} | ${x.ok ? "succeeded" : "REVERTED"}; ${x.what} | ${x.block} | ${x.gas} | ${tx(x.hash)} |`
+      : `| ${x.label} | NOT FOUND on this chain | - | - | \`${x.hash}\` |`);
+    out.push("");
+  }
   return out.join("\n");
 }
 
@@ -68,9 +96,19 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
   if (!fs.existsSync(file)) { console.error(`No ${file}. Run the deploy first.`); process.exit(2); }
   const deployment = JSON.parse(fs.readFileSync(file, "utf8"));
   const provider = makeProvider(process.env.RPC ?? AEVUM.rpc, chainId);
+  // Optional: ADD_TX=0x... LABEL="Pledge withdrawn" records one more transaction (for things Eranos emits no event for).
+  const extraFile = path.join(root, "deployments", "extra-evidence.json");
+  const extraList = fs.existsSync(extraFile) ? JSON.parse(fs.readFileSync(extraFile, "utf8")) : [];
+  if (process.env.ADD_TX) {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(process.env.ADD_TX)) { console.error("ADD_TX must be a 0x-prefixed 64-hex transaction hash"); process.exit(2); }
+    if (!extraList.some((x) => x.hash.toLowerCase() === process.env.ADD_TX.toLowerCase())) extraList.push({ label: process.env.LABEL || "Transaction", hash: process.env.ADD_TX });
+    fs.writeFileSync(extraFile, JSON.stringify(extraList, null, 2) + "\n");
+  }
   const ev = await collectEvidence({ provider, deployment, log: (m) => console.log(m) });
-  const md = renderEvidence({ deployment, ...ev });
+  const extras = await verifyExtras({ provider, deployment, extras: extraList });
+  const md = renderEvidence({ deployment, ...ev, extras });
   fs.mkdirSync(path.join(root, "docs"), { recursive: true });
   fs.writeFileSync(path.join(root, "docs", "EVIDENCE.md"), md);
-  console.log("\n" + md + "\nwritten to docs/EVIDENCE.md");
+  fs.writeFileSync(path.join(root, "web", "receipts.json"), JSON.stringify(receiptsIndex({ deployment, ...ev }), null, 2) + "\n");
+  console.log("\n" + md + "\nwritten to docs/EVIDENCE.md and web/receipts.json");
 }

@@ -6,11 +6,12 @@
 //   ERANOS, TOKEN                      contract addresses (default to the Aevum testnet deployment below)
 //   KV_REST_API_URL, KV_REST_API_TOKEN  added automatically when an Upstash Redis store is connected
 //   (UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN are accepted too)
-import { createBoard, CORS, MAX_BODY } from "../server/board.mjs";
+import { createBoard, makeChain, CORS, MAX_BODY } from "../server/board.mjs";
 
 const TOKEN = process.env.TOKEN ?? "0x456569838f1d43009A91ebA4263147Afd7233483";
 const ERANOS = process.env.ERANOS ?? "0xA23288e855A70925C27De5616548BFe05f50FACa";
 const CHAIN_ID = Number(process.env.CHAIN_ID ?? 44005);
+const RPC = process.env.RPC ?? "https://rpc-test.qday.info";
 
 export function redisStorage({ url, token, fetchImpl = fetch, prefix = `eranos:${CHAIN_ID}:${ERANOS.toLowerCase()}` }) {
   const cmd = async (...args) => {
@@ -27,12 +28,12 @@ export function redisStorage({ url, token, fetchImpl = fetch, prefix = `eranos:$
   };
 }
 
-export function makeHandler({ env = process.env, fetchImpl = fetch } = {}) {
+export function makeHandler({ env = process.env, fetchImpl = fetch, chain = makeChain({ rpc: RPC, chainId: CHAIN_ID, token: TOKEN, eranos: ERANOS }) } = {}) {
   const url = env.KV_REST_API_URL ?? env.UPSTASH_REDIS_REST_URL;
   const token = env.KV_REST_API_TOKEN ?? env.UPSTASH_REDIS_REST_TOKEN;
   const configured = Boolean(url && token);
   const board = createBoard({
-    token: TOKEN, eranos: ERANOS, chainId: CHAIN_ID,
+    token: TOKEN, eranos: ERANOS, chainId: CHAIN_ID, chain,
     storage: configured ? redisStorage({ url, token, fetchImpl }) : undefined, storageName: "redis",
   });
   return async function handler(req, res) {

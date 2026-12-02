@@ -6,6 +6,11 @@ Dependencies (all permissive; versions pinned in package.json / package-lock.jso
   hardhat     MIT   https://github.com/NomicFoundation/hardhat (used only as a local in-memory test node)
   mocha       MIT   https://github.com/mochajs/mocha
   chai        MIT   https://github.com/chaijs/chai
+  jsdom       MIT   https://github.com/jsdom/jsdom              (UI flow test only)
+
+Bundled file:
+  web/vendor/ethers-6.17.0.min.js is an unmodified copy of dist/ethers.min.js from ethers 6.17.0 (MIT),
+  sha256 b016b0c3898c78fd8156466eb1ff1f42c9df951c2f0d64c9bdf799fe745b0a6c.
 
 Standards implemented from public specifications (no code copied):
   EIP-3009  Transfer With Authorization

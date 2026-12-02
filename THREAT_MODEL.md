@@ -33,6 +33,9 @@ Status: testnet only, unaudited. Every "Test" below is a local test against a **
 | Cancelled campaign settles anyway | status check | `only the creator can cancel; cancelled campaigns cannot settle` |
 | Cancun-only opcodes break on Aevum | compiled for Shanghai; test scans runtime bytecode | `compiles to Shanghai bytecode…` |
 | Board accepts forged pledges | board verifies EIP-712 signature, campaign binding and window | board tests in `test/e2e.test.mjs` |
+| Free pledge spam: empty wallets sign pledges to fake progress, crowd real pledges out of the 100-pledge batch, or fill the board | board refuses pledges the backer's balance does not cover, pledges to campaigns that are not open, and more than 5 per backer; settlement independently selects funded, unused pledges, largest first | `rejects pledges from empty wallets…`, `settles the honest pledge even when 120 junk pledges…` |
+| Board records pledges unchecked when the chain is unreachable | fails closed with HTTP 503 | `does not record a pledge when the chain cannot be reached` |
+| Signing page serves altered library code from a CDN | ethers is shipped with the site as a pinned file | code review (`web/index.html` import map) |
 
 Each safety check was removed one at a time and the suite failed every time (`npm run mutation`, 6 of 6 caught).
 
@@ -41,6 +44,8 @@ Each safety check was removed one at a time and the suite failed every time (`np
 * **The real tUSD8.** Everything assumes standard EIP-3009 behaviour. If the live token differs (missing `receiveWithAuthorization`, different domain version, fees, hooks), results change. `npm run preflight` checks what it can; one real settle is the final proof.
 * **Aevum itself.** Gas limits, RPC behaviour (reported to hide revert data and cap `eth_getLogs`), reorgs, and operator keys are out of scope. Only the pledge signature scheme is under our control.
 * **Creator trust.** On success the creator receives everything at once. There are no milestones, disputes or clawbacks.
+* **Board spam by funded wallets.** A wallet that really holds tUSD8 can still pledge and then move the money. That pledge is skipped at settlement; it cannot be prevented without deposits.
+* **Fonts.** The page loads one typeface from Google Fonts. It is styling only and cannot touch signing, but it is a third-party request.
 * **Availability.** If no one holds the pledge signatures, no one can settle. The board is a convenience; signatures should also be exported.
 * **Front-end.** `web/index.html` has been used once end to end with MetaMask on the hosted site, and its logic is covered by a jsdom flow test with a stand-in wallet. It has not been tested across wallets, browsers or phones. It renders on-chain and board data with `textContent` only (no `innerHTML`); that is a code-review claim, not a test.
 * **Gas at scale.** Settlement is one transaction capped at 100 pledges; the real cost is unmeasured.

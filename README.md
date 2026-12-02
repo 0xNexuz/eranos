@@ -46,7 +46,7 @@ The whole design leans on tUSD8's EIP-3009 support: per-pledge random nonces, `v
 
 | Claim | Status | Evidence |
 |---|---|---|
-| Contract logic is correct under the attacks listed in the threat model | **Real, local** | 31 unit/property tests + 13 end-to-end tests, all passing, on an in-memory EVM with the Shanghai hardfork |
+| Contract logic is correct under the attacks listed in the threat model | **Real, local** | 31 unit/property tests + 18 end-to-end tests, all passing, on an in-memory EVM with the Shanghai hardfork |
 | Tests can actually fail | **Real, local** | `npm run mutation`: 6 deliberate safety breaks, all 6 caught |
 | Token used in the local tests | **MOCK** | `src/mocks/MockTUSD8.sol` reproduces EIP-3009 semantics. It is not the real tUSD8 |
 | Real tUSD8 supports what Eranos needs | **Real, Aevum testnet** | `npm run preflight` passes (read-only; anyone can re-run it) |
@@ -62,7 +62,7 @@ The whole design leans on tUSD8's EIP-3009 support: per-pledge random nonces, `v
 
 ```bash
 npm install
-npm run test:all          # 31 unit + 13 end-to-end tests + the UI flow, local, no network needed
+npm run test:all          # 31 unit + 18 end-to-end tests + the UI flow, local, no network needed
 npm run mutation          # prove the tests catch broken safety checks
 
 # Against the real chain (testnet key only, never a real key):
@@ -70,7 +70,7 @@ npm run preflight                                   # read-only; must pass befor
 PRIVATE_KEY=0x... npm run deploy                    # refuses to run if preflight fails
 TOKEN=0x... ERANOS=0x... npm run board              # pledge board on :8787
 PRIVATE_KEY=0x... ERANOS=0x... BOARD_URL=http://127.0.0.1:8787 npm run demo
-npm run evidence                                    # rebuild docs/EVIDENCE.md from chain logs
+npm run evidence                                    # rebuild docs/EVIDENCE.md and web/receipts.json from chain logs
 npm run web                                         # then open http://localhost:8080/web/
 ```
 
@@ -90,10 +90,34 @@ On Aevum with the real tUSD8, see the settle() gas column in [docs/EVIDENCE.md](
 
 Aevum's block gas limit is 30M. A 100-pledge settle has only been measured locally with the mock token.
 
+## Pledge board API
+
+The board stores signed pledges and nothing else: no keys, no funds. Hosted at `https://eranos-snowy.vercel.app/board`; locally `npm run board` serves the same routes at the root.
+
+| Route | Does |
+|---|---|
+| `GET /health` | Contract, token, chain, storage in use, and whether chain checks are on |
+| `POST /pledges` with `{ campaignId, pledge }` | Verifies and records one pledge. `pledge` is `{ from, value, validAfter, validBefore, salt, signature }` with numbers as decimal strings |
+| `GET /campaigns/:id/pledges` | Every recorded pledge for the campaign (anyone can settle from this list) |
+| `GET /campaigns/:id/summary` | Count and total of recorded pledges. These are promises, not deposits |
+
+A pledge is recorded only if all of these hold: the signature matches `from`, this contract, this campaign and this chain; the campaign is open on-chain; the backer's token balance covers all their pledges to that campaign; the backer has fewer than 5 pledges there. If the chain cannot be read the pledge is refused (HTTP 503) rather than recorded unchecked.
+
+**Why the balance check exists:** signing is free, so an unchecked board can be filled with pledges from empty wallets. That would show false progress and crowd real pledges out of a 100-pledge settlement. The board refuses them, and settlement (`sdk/select.mjs`, used by the page and by `npm run settle`) independently picks only pledges that are funded, unused and in their time window, largest first. Both are covered by tests.
+
+## Roadmap
+
+1. Milestone release: pay the creator in tranches that backers can stop, instead of all at once.
+2. Settlement in several transactions, to lift the 100-pledge cap.
+3. Smart-account backers on Aevum (the contract already accepts ERC-1271 signatures; shown locally, not yet on the live chain).
+4. A board anyone can mirror, so no single host can withhold pledges.
+5. An independent audit before any mainnet deployment.
+
 ## Limitations
 
 * **One-transaction settlement**, capped at 100 pledges per campaign.
 * **Pledges are promises.** A backer can empty their balance before settlement; that pledge is skipped and the goal may then fail.
+* **A balance check is a snapshot.** A backer can still move their tUSD8 after pledging. The board check stops free spam; it does not make a pledge a deposit.
 * **Hosted board:** on Vercel the board runs as a serverless function (`api/board.mjs`) and keeps pledges in a hosted Redis store. It holds no keys or funds; if the store is not connected it refuses pledges (HTTP 503) rather than lose them.
 * **The pledge board is a liveness dependency, not a custody risk.** It can withhold pledges; it cannot move money. Anyone holding the signatures can settle.
 * **No milestone release.** The creator receives everything at once on success. That is the MVP trade-off.
@@ -114,6 +138,8 @@ src/mocks/                MOCKS ONLY: token, ERC-1271 wallet, hostile token
 sdk/pledge.mjs            signing + nonce logic shared by tests, board, scripts and UI
 server/board.mjs          pledge board (verifies and stores signed pledges)
 api/board.mjs             the same board as a Vercel serverless function (Redis storage)
+sdk/select.mjs            picks the pledges that can actually be collected before settling
+web/vendor/               pinned copy of ethers 6.17.0, so the signing page loads no code from a CDN
 scripts/                  compile, preflight, deploy, demo, settle, evidence, mutation-check
 test/                     unit + property tests, end-to-end rehearsal, UI flow
 web/index.html            single-file UI

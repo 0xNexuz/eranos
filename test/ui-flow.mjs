@@ -27,6 +27,7 @@ const html = fs.readFileSync(`${root}/web/index.html`, "utf8");
 const code = /<script type="module">([\s\S]*?)<\/script>/.exec(html)[1]
   .replace('from "ethers"', `from "${root}/node_modules/ethers/lib.esm/index.js"`)
   .replace('"../sdk/pledge.mjs"', `"${root}/sdk/pledge.mjs"`)
+  .replace('"../sdk/select.mjs"', `"${root}/sdk/select.mjs"`)
   .replace('id: 44005, hex: "0xabe5"', 'id: 31337, hex: "0x7a69"')
   .replace('rpc: "https://rpc-test.qday.info"', `rpc: "${RPC}"`);
 const dom = new JSDOM(html.replace(/<script[\s\S]*?<\/script>/g, ""), { url: `http://localhost/web/?eranos=${await eranos.getAddress()}&board=${encodeURIComponent(boardUrl)}` });

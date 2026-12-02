@@ -8,7 +8,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,300..800&display=swap" rel="stylesheet">
-<script type="importmap">{"imports":{"ethers":"https://esm.sh/ethers@6.13.4"}}</script>
+<!-- The signing library is shipped with the site (pinned copy of ethers 6.17.0, MIT), not pulled from a CDN at runtime. -->
+<script type="importmap">{"imports":{"ethers":"./vendor/ethers-6.17.0.min.js"}}</script>
+<script>if ("IntersectionObserver" in window) document.documentElement.classList.add("js");</script>
 <style>
   :root {
     --paper:#f0ead6; --sheet:#fbf8ee; --ink:#14110d; --soft:#6a6254; --rule:rgba(20,17,13,.16);
@@ -92,6 +94,11 @@
   #status a { color: var(--ember); font-weight:600; }
   #status.bump { animation: bump .45s var(--ease); }
 
+  /* Sections settle into place as they scroll into view (only when scripting and motion are available) */
+  .js .reveal { opacity:0; transform: translateY(34px); transition: opacity .8s var(--ease), transform .8s var(--ease); }
+  .js .reveal.in { opacity:1; transform:none; }
+  .js .reveal.in > * { animation: fade .7s both; }
+  .scrollbar { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 6; background: linear-gradient(90deg, var(--ember), var(--flame), var(--blaze), var(--coal)); transform-origin: 0 50%; transform: scaleX(0); }
   @keyframes rise { from { opacity:0; transform: translateY(14px); } to { opacity:1; transform:none; } }
   @keyframes rowin { from { opacity:0; transform: translateX(-10px); } to { opacity:1; transform:none; } }
   @keyframes bump { from { transform: translateX(-50%) translateY(10px); opacity:.2; } to { transform: translateX(-50%); opacity:1; } }
@@ -102,10 +109,12 @@
   .lead, .steps { animation: fade .8s .35s both; } .stage { animation: fade 1s .15s both; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; } html { scroll-behavior:auto; }
+    .js .reveal { opacity:1; transform:none; } .scrollbar { display:none; }
   }
 </style>
 </head>
 <body>
+<div class="scrollbar" id="scrollbar" aria-hidden="true"></div>
 <header class="rail">
   <span class="brand">Eranos</span>
   <span class="mid">QDay Aevum testnet, paid in tUSD8</span>
@@ -127,7 +136,7 @@
       <li><b>Or nothing</b><span>Short of the goal, that transaction fails and no one has paid.</span></li>
     </ul>
 
-    <section>
+    <section class="reveal">
       <h2>Campaigns</h2>
       <div id="list">Loading…</div>
       <div class="pair">
@@ -158,7 +167,7 @@
       </div>
     </section>
 
-    <section class="block">
+    <section class="block reveal">
       <h2>Start a campaign</h2>
       <label for="title">Title</label><input id="title" maxlength="80" placeholder="Community borehole, Ward 4">
       <label for="desc">What the money is for</label><textarea id="desc" rows="2" maxlength="300"></textarea>
@@ -170,7 +179,7 @@
       <p class="hint">Creating costs a little tQDAY for gas. Backers need none.</p>
     </section>
 
-    <details>
+    <details class="reveal">
       <summary>Contract and pledge board addresses</summary>
       <div class="pair">
         <div><label for="eranos">Eranos contract</label><input id="eranos" spellcheck="false" placeholder="0x…"></div>
@@ -197,6 +206,7 @@
 <script type="module">
 import { ethers } from "ethers";
 import { signPledge, signCancel, tokenDomain, toUnits, fromUnits, serializePledge, deserializePledge } from "../sdk/pledge.mjs";
+import { selectFundable } from "../sdk/select.mjs";
 
 const CHAIN = { id: 44005, hex: "0xabe5", name: "QDay Aevum Testnet", rpc: "https://rpc-test.qday.info", explorer: "https://explorer-test.qday.info" };
 const ABI = [
@@ -215,6 +225,7 @@ const ABI = [
 const TOKEN_ABI = [
   "function balanceOf(address) view returns (uint256)",
   "function cancelAuthorization(address authorizer, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)",
+  "function authorizationState(address authorizer, bytes32 nonce) view returns (bool)",
 ];
 const STATES = ["Unknown", "Open", "Funded", "Cancelled"];
 const $ = (id) => document.getElementById(id);
@@ -422,6 +433,10 @@ async function renderReceipt(status) {
       if (logs.length) { hash = logs[0].transactionHash; lsSet(key, hash); }
     } catch { /* receipt lookup is best-effort */ }
   }
+  if (!hash) {
+    // Older settlements are beyond the RPC's log window; the site ships an index generated from the chain (npm run evidence).
+    try { const idx = await (await fetch("./receipts.json")).json(); if (idx?.contract?.toLowerCase() === $("eranos").value.trim().toLowerCase()) hash = idx.campaigns?.[String(id)]?.settle || null; } catch { /* no index published */ }
+  }
   if (state.id !== id) return; // another campaign was loaded meanwhile
   box.textContent = "";
   if (!hash) { box.textContent = "Settled on-chain. Open the contract in the explorer to see the transaction."; return; }
@@ -473,9 +488,16 @@ async function settle() {
   if (!state.account) return say("Connect a wallet first.", "err");
   try {
     const raw = await boardGet(`/campaigns/${state.id}/pledges`);
-    const max = Number(await state.eranos.MAX_PLEDGES());
-    const batch = raw.map(deserializePledge).slice(0, max);
-    if (!batch.length) return say("No signed pledges yet.", "err");
+    if (!raw.length) return say("No signed pledges yet.", "err");
+    say("Checking which pledges can be collected…");
+    // Signing is free, so only settle pledges that are funded, unused and inside their time window, largest first.
+    const block = await state.provider.getBlock("latest");
+    const { batch, dropped } = await selectFundable({
+      pledges: raw.map(deserializePledge), eranos: await state.eranos.getAddress(), chainId: CHAIN.id, campaignId: state.id,
+      max: Number(await state.eranos.MAX_PLEDGES()), now: BigInt(block.timestamp),
+      balanceOf: (a) => state.token.balanceOf(a), authorizationState: (a, n) => state.token.authorizationState(a, n),
+    });
+    if (!batch.length) return say(`None of the ${raw.length} signed pledge(s) can be collected right now: ${dropped.unfunded} not covered by the backer's balance, ${dropped.used} withdrawn or used, ${dropped.expired} outside their time window. Nothing was sent.`, "err");
     say("Simulating settlement first…");
     await state.eranos.settle.staticCall(state.id, batch);
     say("Confirm settlement in your wallet…");
@@ -508,7 +530,7 @@ async function cancel() {
 // ---------------------------------------------------------------------------------------------
 const art = (() => {
   const canvas = $("art");
-  const noop = { set() {}, pledge() {}, burst() {} };
+  const noop = { set() {}, pledge() {}, burst() {}, glance() {} };
   const ctx = canvas?.getContext?.("2d");
   if (!ctx || typeof requestAnimationFrame !== "function") return noop;
   const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -661,6 +683,8 @@ const art = (() => {
       s.backers.length = want; s.more = Math.max(0, pledges - 4);
       if (still) { for (let i = 0; i < 90; i++) { s.power = s.target; stepFire(); } draw(); }
     },
+    /** The page is scrolling: look that way (1 down, 0 up) until the pointer moves again. */
+    glance(dir) { s.py = dir; s.px = 0.2; },
     /** A pledge was just signed: a small flare, nothing more (no money has moved). */
     pledge() { s.surge = Math.max(s.surge, 0.35); },
     /** Settlement succeeded: the pot roars and throws sparks. */
@@ -670,6 +694,21 @@ const art = (() => {
     },
   };
 })();
+
+// Scroll: sections ease in once as they arrive, a thin flame-coloured line tracks progress, and the pot glances along.
+if (typeof IntersectionObserver === "function") {
+  const io = new IntersectionObserver((entries) => { for (const e of entries) if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }, { rootMargin: "0px 0px -12% 0px", threshold: 0.08 });
+  document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+  let lastY = window.scrollY, ticking = false;
+  window.addEventListener("scroll", () => {
+    if (ticking) return; ticking = true;
+    requestAnimationFrame(() => {
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      $("scrollbar").style.transform = `scaleX(${max > 0 ? Math.min(1, window.scrollY / max) : 0})`;
+      art.glance(window.scrollY > lastY ? 1 : 0); lastY = window.scrollY; ticking = false;
+    });
+  }, { passive: true });
+}
 
 // Keep the "Contract" link in the header pointing at whatever contract is in use.
 const syncContractLink = () => { const a = $("eranos").value.trim(); if (ethers.isAddress(a)) $("nav-contract").href = `${CHAIN.explorer}/address/${a}`; };

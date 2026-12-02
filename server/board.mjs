@@ -13,7 +13,31 @@ import { RECEIVE_TYPES, tokenDomain, pledgeNonce, serializePledge } from "../sdk
 export const MAX_BODY = 16 * 1024;
 export const CORS = { "content-type": "application/json", "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" };
 
-export function createBoard({ token, eranos, chainId, domainOverride, file, storage, storageName = "external", now = () => BigInt(Math.floor(Date.now() / 1000)) }) {
+export const MAX_PER_CAMPAIGN = 500;
+export const MAX_PER_BACKER = 5;
+const TOKEN_READ = ["function balanceOf(address) view returns (uint256)"];
+const ERANOS_READ = ["function getCampaign(uint256 id) view returns (tuple(address creator,uint64 expiry,uint8 status,uint256 goal,uint256 raised,string metadataURI))"];
+
+/**
+ * On-chain reads the board uses to refuse pledges that could never settle. Signing is free, so without
+ * these checks anyone could fill a campaign with pledges from empty wallets.
+ */
+export function makeChain({ rpc, chainId, token, eranos }) {
+  const req = new ethers.FetchRequest(rpc);
+  req.timeout = 8000;
+  const provider = new ethers.JsonRpcProvider(req, chainId, { staticNetwork: ethers.Network.from(chainId), batchMaxCount: 1 });
+  const t = new ethers.Contract(token, TOKEN_READ, provider), e = new ethers.Contract(eranos, ERANOS_READ, provider);
+  return {
+    balanceOf: (a) => t.balanceOf(a),
+    /** null when the campaign does not exist. */
+    campaign: async (id) => {
+      try { const c = await e.getCampaign(id); return { status: Number(c.status), expiry: BigInt(c.expiry) }; }
+      catch (err) { if (err?.code === "CALL_EXCEPTION") return null; throw err; }
+    },
+  };
+}
+
+export function createBoard({ token, eranos, chainId, domainOverride, file, storage, storageName = "external", chain, now = () => BigInt(Math.floor(Date.now() / 1000)) }) {
   const domain = domainOverride ?? tokenDomain({ chainId, token });
   const store = new Map(); // campaignId -> Map(nonce -> serialized pledge)
   if (file && fs.existsSync(file)) {
@@ -56,7 +80,7 @@ export function createBoard({ token, eranos, chainId, domainOverride, file, stor
   /** Transport-free request handler: returns { code, body }. Used by the HTTP server and by api/board.mjs. */
   async function handle(method, pathname, payload) {
     const m = /^\/campaigns\/(\d+)\/(pledges|summary)$/.exec(pathname);
-    if (method === "GET" && pathname === "/health") return { code: 200, body: { ok: true, eranos, token, chainId: Number(domain.chainId), storage: storage ? storageName : "memory" } };
+    if (method === "GET" && pathname === "/health") return { code: 200, body: { ok: true, eranos, token, chainId: Number(domain.chainId), storage: storage ? storageName : "memory", chainChecks: Boolean(chain) } };
     if (method === "GET" && m) {
       const list = await db.list(m[1]);
       if (m[2] === "pledges") return { code: 200, body: list };
@@ -70,7 +94,23 @@ export function createBoard({ token, eranos, chainId, domainOverride, file, stor
       const v = verify(j.campaignId, j.pledge ?? {});
       if (!v.ok) return { code: 400, body: { error: v.error } };
       const key = String(j.campaignId);
-      if ((await db.count(key)) >= 500) return { code: 429, body: { error: "campaign pledge limit reached" } };
+      const value = BigInt(j.pledge.value), from = j.pledge.from.toLowerCase();
+      const mine = (await db.list(key)).filter((p) => p.from.toLowerCase() === from);
+      if (mine.some((p) => p.salt.toLowerCase() === j.pledge.salt.toLowerCase())) return { code: 201, body: { ok: true, nonce: v.nonce } }; // already recorded
+      if (mine.length >= MAX_PER_BACKER) return { code: 429, body: { error: `at most ${MAX_PER_BACKER} pledges per backer per campaign` } };
+      if (chain) {
+        // Refuse what could never settle: unknown or closed campaigns, and pledges the backer cannot cover.
+        let c, balance;
+        try { [c, balance] = await Promise.all([chain.campaign(BigInt(key)), chain.balanceOf(j.pledge.from)]); }
+        catch { return { code: 503, body: { error: "could not check the chain just now; the pledge was not recorded, try again" } }; }
+        if (!c || c.status !== 1) return { code: 400, body: { error: "this campaign is not open" } };
+        if (now() > c.expiry) return { code: 400, body: { error: "pledging has closed for this campaign" } };
+        const committed = mine.reduce((a, p) => a + BigInt(p.value), 0n);
+        if (balance < committed + value) {
+          return { code: 400, body: { error: `backer holds ${ethers.formatUnits(balance, 6)} tUSD8, less than their pledges to this campaign would total (${ethers.formatUnits(committed + value, 6)})` } };
+        }
+      }
+      if ((await db.count(key)) >= MAX_PER_CAMPAIGN) return { code: 429, body: { error: "campaign pledge limit reached" } };
       await db.put(key, v.nonce, serializePledge({ ...j.pledge, value: BigInt(j.pledge.value), validAfter: BigInt(j.pledge.validAfter), validBefore: BigInt(j.pledge.validBefore) }));
       return { code: 201, body: { ok: true, nonce: v.nonce } };
     }
@@ -101,8 +141,11 @@ export function createBoard({ token, eranos, chainId, domainOverride, file, stor
 
 if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
   // HOST defaults to this machine only. A hosted board sets HOST=0.0.0.0 (it holds no keys and no funds).
-  const { TOKEN, ERANOS, CHAIN_ID = "44005", PORT = "8787", HOST = "127.0.0.1", PLEDGE_FILE = "pledges.json" } = process.env;
+  const { TOKEN, ERANOS, CHAIN_ID = "44005", PORT = "8787", HOST = "127.0.0.1", PLEDGE_FILE = "pledges.json", RPC = "https://rpc-test.qday.info", NO_CHAIN_CHECK } = process.env;
   if (!TOKEN || !ERANOS) { console.error("Set TOKEN and ERANOS"); process.exit(2); }
-  const { server } = createBoard({ token: TOKEN, eranos: ERANOS, chainId: Number(CHAIN_ID), file: PLEDGE_FILE });
+  // Chain checks are on by default; NO_CHAIN_CHECK=1 is for offline experiments only.
+  const chain = NO_CHAIN_CHECK ? undefined : makeChain({ rpc: RPC, chainId: Number(CHAIN_ID), token: TOKEN, eranos: ERANOS });
+  if (!chain) console.warn("WARNING: chain checks are off; the board will accept pledges from empty wallets.");
+  const { server } = createBoard({ token: TOKEN, eranos: ERANOS, chainId: Number(CHAIN_ID), file: PLEDGE_FILE, chain });
   server.listen(Number(PORT), HOST, () => console.log(`pledge board on http://${HOST}:${PORT}`));
 }

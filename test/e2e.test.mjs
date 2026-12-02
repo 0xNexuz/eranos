@@ -3,8 +3,8 @@
 // This is not evidence about Aevum or the real tUSD8.
 import { expect } from "chai";
 import { ethers } from "ethers";
-import { startNode, stopNode, deploy, snapshot, revert } from "./harness.mjs";
-import { createBoard } from "../server/board.mjs";
+import { startNode, stopNode, deploy, snapshot, revert, RPC } from "./harness.mjs";
+import { createBoard, makeChain } from "../server/board.mjs";
 import { preflight } from "../scripts/lib.mjs";
 import { runDemo } from "../scripts/demo.mjs";
 import { settleFromPledges } from "../scripts/settle.mjs";
@@ -94,6 +94,92 @@ describe("pledge board", () => {
   });
 });
 
+describe("pledge board with chain checks (signing is free, so the board must not trust it)", () => {
+  let guarded, url, expiry;
+  const post = (campaignId, pledge) => fetch(`${url}/pledges`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ campaignId: String(campaignId), pledge: serializePledge(pledge) }) });
+  const sign = async (w, campaignId, amount) => (await signPledge({ signer: w, domain: tokenDomain({ chainId, token: tokenAddr }), eranos: eranosAddr, campaignId, value: U(amount), validBefore: expiry + 86400n })).pledge;
+  beforeEach(async () => {
+    guarded = createBoard({ token: tokenAddr, eranos: eranosAddr, chainId: Number(chainId), chain: makeChain({ rpc: RPC, chainId: Number(chainId), token: tokenAddr, eranos: eranosAddr }) });
+    await new Promise((r) => guarded.server.listen(0, "127.0.0.1", r));
+    url = `http://127.0.0.1:${guarded.server.address().port}`;
+    expiry = BigInt((await provider.getBlock("latest")).timestamp) + 3600n;
+    await (await eranos.connect(creator).createCampaign(U(10), expiry, "")).wait(); // campaign 1
+  });
+  afterEach(() => guarded.server.close());
+
+  it("rejects pledges from empty wallets, so junk cannot inflate progress or crowd out real pledges", async function () {
+    this.timeout(60000);
+    for (let i = 0; i < 20; i++) expect((await post(1, await sign(ethers.Wallet.createRandom(), 1n, 1000))).status).to.equal(400);
+    const real = ethers.Wallet.createRandom();
+    await (await token.mint(real.address, U(10))).wait();
+    expect((await post(1, await sign(real, 1n, 10))).status).to.equal(201);
+    const sum = await (await fetch(`${url}/campaigns/1/summary`)).json();
+    expect(sum.pledges).to.equal(1);
+    expect(sum.totalSignedUnits).to.equal(U(10).toString());
+    const list = (await (await fetch(`${url}/campaigns/1/pledges`)).json()).map((p) => ({ ...p, value: BigInt(p.value), validAfter: BigInt(p.validAfter), validBefore: BigInt(p.validBefore) }));
+    const res = await settleFromPledges({ signer: creator, eranos: eranosAddr, campaignId: 1n, pledges: list, log: () => {} });
+    expect(res.raised).to.equal(U(10));
+  });
+
+  it("rejects pledges for unknown, cancelled or funded campaigns", async () => {
+    const w = ethers.Wallet.createRandom();
+    await (await token.mint(w.address, U(50))).wait();
+    const unknown = await post(99, await sign(w, 99n, 1));
+    expect(unknown.status).to.equal(400);
+    expect((await unknown.json()).error).to.contain("not open");
+    await (await eranos.connect(creator).cancel(1n)).wait();
+    expect((await post(1, await sign(w, 1n, 1))).status).to.equal(400);
+  });
+
+  it("rejects a backer pledging more in total than they hold, and more than 5 pledges", async () => {
+    const w = ethers.Wallet.createRandom();
+    await (await token.mint(w.address, U(6))).wait();
+    expect((await post(1, await sign(w, 1n, 4))).status).to.equal(201);
+    const over = await post(1, await sign(w, 1n, 4)); // 4 + 4 > 6
+    expect(over.status).to.equal(400);
+    expect((await over.json()).error).to.contain("less than their pledges");
+    const again = await sign(w, 1n, 0.1);
+    expect((await post(1, again)).status).to.equal(201);
+    expect((await post(1, again)).status).to.equal(201); // same pledge twice is idempotent, not a second pledge
+    for (let i = 0; i < 3; i++) expect((await post(1, await sign(w, 1n, 0.1))).status).to.equal(201);
+    expect((await post(1, await sign(w, 1n, 0.1))).status).to.equal(429); // sixth
+    expect((await (await fetch(`${url}/campaigns/1/summary`)).json()).pledges).to.equal(5);
+  });
+
+  it("does not record a pledge when the chain cannot be reached", async () => {
+    const blind = createBoard({ token: tokenAddr, eranos: eranosAddr, chainId: Number(chainId), chain: { balanceOf: async () => { throw new Error("rpc down"); }, campaign: async () => { throw new Error("rpc down"); } } });
+    const w = ethers.Wallet.createRandom();
+    const r = await blind.handle("POST", "/pledges", { campaignId: "1", pledge: serializePledge(await sign(w, 1n, 1)) });
+    expect(r.code).to.equal(503);
+    expect((await blind.handle("GET", "/campaigns/1/pledges")).body.length).to.equal(0);
+  });
+});
+
+describe("settlement picks pledges that can be collected (defence in depth for an unguarded list)", () => {
+  it("settles the honest pledge even when 120 junk pledges and a withdrawn one are in the list", async function () {
+    this.timeout(120000);
+    const expiry = BigInt((await provider.getBlock("latest")).timestamp) + 3600n;
+    await (await eranos.connect(creator).createCampaign(U(10), expiry, "")).wait();
+    const domain = tokenDomain({ chainId, token: tokenAddr });
+    const mk = async (w, amount) => (await signPledge({ signer: w, domain, eranos: eranosAddr, campaignId: 1n, value: U(amount), validBefore: expiry + 86400n }));
+    const junk = [];
+    for (let i = 0; i < 120; i++) junk.push((await mk(ethers.Wallet.createRandom(), 1000)).pledge);
+    const real = ethers.Wallet.createRandom(), quitter = ethers.Wallet.createRandom();
+    await (await token.mint(real.address, U(10))).wait();
+    await (await token.mint(quitter.address, U(10))).wait();
+    const gone = await mk(quitter, 10);
+    const { signCancel } = await import("../sdk/pledge.mjs");
+    const cx = await signCancel({ signer: quitter, domain, nonce: gone.nonce });
+    await (await token.cancelAuthorization(cx.authorizer, cx.nonce, cx.v, cx.r, cx.s)).wait();
+    const logs = [];
+    const res = await settleFromPledges({ signer: creator, eranos: eranosAddr, campaignId: 1n, pledges: [...junk, gone.pledge, (await mk(real, 10)).pledge], log: (m) => logs.push(m) });
+    expect(res.raised).to.equal(U(10));
+    expect(res.accepted).to.equal(1n);
+    expect(await token.balanceOf(quitter.address)).to.equal(U(10)); // the withdrawn pledge was not touched
+    expect(logs.join("\n")).to.contain("120 not covered by the backer's balance, 1 used or withdrawn");
+  });
+});
+
 describe("pledge board as a serverless function (api/board.mjs) with a fake Redis", () => {
   // Minimal stand-in for the Upstash REST API: POST [command, ...args] -> { result }.
   const fakeRedis = () => {
@@ -126,10 +212,10 @@ describe("pledge board as a serverless function (api/board.mjs) with a fake Redi
   it("stores verified pledges in Redis and survives a cold start (a fresh handler reads them back)", async () => {
     const redis = fakeRedis();
     const env = { KV_REST_API_URL: "https://fake", KV_REST_API_TOKEN: "t" };
-    const h1 = makeHandler({ env, fetchImpl: redis.fetchImpl });
+    const h1 = makeHandler({ env, fetchImpl: redis.fetchImpl, chain: null });
     expect((await call(h1, "POST", "pledges", { campaignId: "7", pledge: await signed(7n) })).code).to.equal(201);
     expect((await call(h1, "POST", "pledges", JSON.stringify({ campaignId: "7", pledge: await signed(7n) }))).code).to.equal(201); // string body
-    const h2 = makeHandler({ env, fetchImpl: redis.fetchImpl }); // new instance, same store
+    const h2 = makeHandler({ env, fetchImpl: redis.fetchImpl, chain: null }); // new instance, same store
     const list = await call(h2, "GET", "campaigns/7/pledges");
     expect(list.json.length).to.equal(2);
     const sum = await call(h2, "GET", "campaigns/7/summary");
@@ -139,7 +225,7 @@ describe("pledge board as a serverless function (api/board.mjs) with a fake Redi
 
   it("rejects a pledge signed for another campaign, and unknown paths", async () => {
     const redis = fakeRedis();
-    const h = makeHandler({ env: { KV_REST_API_URL: "https://fake", KV_REST_API_TOKEN: "t" }, fetchImpl: redis.fetchImpl });
+    const h = makeHandler({ env: { KV_REST_API_URL: "https://fake", KV_REST_API_TOKEN: "t" }, fetchImpl: redis.fetchImpl, chain: null });
     const r = await call(h, "POST", "pledges", { campaignId: "8", pledge: await signed(7n) });
     expect(r.code).to.equal(400);
     expect(redis.h.size).to.equal(0);
@@ -147,7 +233,7 @@ describe("pledge board as a serverless function (api/board.mjs) with a fake Redi
   });
 
   it("refuses to accept pledges when no storage is configured, instead of losing them", async () => {
-    const h = makeHandler({ env: {} });
+    const h = makeHandler({ env: {}, chain: null });
     expect((await call(h, "POST", "pledges", { campaignId: "7", pledge: await signed(7n) })).code).to.equal(503);
     const health = await call(h, "GET", "health");
     expect(health.json.ok).to.equal(false);
@@ -189,7 +275,13 @@ describe("demo + settle scripts", () => {
     expect(funded[0].raised).to.equal(U(10));
     expect(funded[0].accepted).to.equal(4);
     expect(funded[0].settleStatus).to.equal(1);
-    const md = renderEvidence({ deployment, ...ev });
+    const { verifyExtras, receiptsIndex } = await import("../scripts/evidence.mjs");
+    const extras = await verifyExtras({ provider, deployment, extras: [{ label: "real", hash: funded[0].settleTx }, { label: "typo", hash: ethers.ZeroHash.replace(/0$/, "1") }] });
+    expect(extras[0].found && extras[0].ok).to.equal(true);
+    expect(extras[1].found).to.equal(false); // a mistyped hash is reported, not listed as proof
+    expect(receiptsIndex({ deployment, ...ev }).campaigns["1"].settle).to.equal(funded[0].settleTx);
+    const md = renderEvidence({ deployment, ...ev, extras });
+    expect(md).to.contain("NOT FOUND on this chain");
     expect(md).to.contain(funded[0].settleTx);
     expect(md).to.contain("Funded, 10.0 paid to creator");
   });
