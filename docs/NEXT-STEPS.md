@@ -10,7 +10,7 @@ Submissions close **11 Dec 2026, 08:00 UTC (09:00 Lagos)**. The top 5 present li
 ## 1. Run the local suite on your machine
 ```bash
 npm install
-npm run test:all     # expect 31 + 10 passing
+npm run test:all     # expect 31 + 13 passing
 npm run mutation     # expect "All mutations were caught"
 ```
 

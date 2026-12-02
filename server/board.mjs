@@ -10,9 +10,10 @@ import fs from "node:fs";
 import { ethers } from "ethers";
 import { RECEIVE_TYPES, tokenDomain, pledgeNonce, serializePledge } from "../sdk/pledge.mjs";
 
-const MAX_BODY = 16 * 1024;
+export const MAX_BODY = 16 * 1024;
+export const CORS = { "content-type": "application/json", "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" };
 
-export function createBoard({ token, eranos, chainId, domainOverride, file, now = () => BigInt(Math.floor(Date.now() / 1000)) }) {
+export function createBoard({ token, eranos, chainId, domainOverride, file, storage, storageName = "external", now = () => BigInt(Math.floor(Date.now() / 1000)) }) {
   const domain = domainOverride ?? tokenDomain({ chainId, token });
   const store = new Map(); // campaignId -> Map(nonce -> serialized pledge)
   if (file && fs.existsSync(file)) {
@@ -39,43 +40,63 @@ export function createBoard({ token, eranos, chainId, domainOverride, file, now 
     }
   }
 
+  // Storage is pluggable so the same request logic runs as a local server (memory + file) or as a
+  // serverless function (hosted Redis). Shape: list(id) -> pledges[], count(id) -> n, put(id, nonce, pledge).
+  const memory = {
+    list: async (id) => [...(store.get(id)?.values() ?? [])],
+    count: async (id) => store.get(id)?.size ?? 0,
+    put: async (id, nonce, pledge) => {
+      if (!store.has(id)) store.set(id, new Map());
+      store.get(id).set(nonce, pledge);
+      persist();
+    },
+  };
+  const db = storage ?? memory;
+
+  /** Transport-free request handler: returns { code, body }. Used by the HTTP server and by api/board.mjs. */
+  async function handle(method, pathname, payload) {
+    const m = /^\/campaigns\/(\d+)\/(pledges|summary)$/.exec(pathname);
+    if (method === "GET" && pathname === "/health") return { code: 200, body: { ok: true, eranos, token, chainId: Number(domain.chainId), storage: storage ? storageName : "memory" } };
+    if (method === "GET" && m) {
+      const list = await db.list(m[1]);
+      if (m[2] === "pledges") return { code: 200, body: list };
+      const total = list.reduce((a, p) => a + BigInt(p.value), 0n);
+      // Unsettled, off-chain pledges. Not proof of funds: balances are checked only at settlement.
+      return { code: 200, body: { campaignId: m[1], pledges: list.length, totalSignedUnits: total.toString(), note: "signed pledges, not yet on-chain" } };
+    }
+    if (method === "POST" && pathname === "/pledges") {
+      const j = payload;
+      if (!j || typeof j !== "object") return { code: 400, body: { error: "invalid JSON" } };
+      const v = verify(j.campaignId, j.pledge ?? {});
+      if (!v.ok) return { code: 400, body: { error: v.error } };
+      const key = String(j.campaignId);
+      if ((await db.count(key)) >= 500) return { code: 429, body: { error: "campaign pledge limit reached" } };
+      await db.put(key, v.nonce, serializePledge({ ...j.pledge, value: BigInt(j.pledge.value), validAfter: BigInt(j.pledge.validAfter), validBefore: BigInt(j.pledge.validBefore) }));
+      return { code: 201, body: { ok: true, nonce: v.nonce } };
+    }
+    return { code: 404, body: { error: "not found" } };
+  }
+
   const send = (res, code, body) => {
-    res.writeHead(code, { "content-type": "application/json", "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" });
+    res.writeHead(code, CORS);
     res.end(JSON.stringify(body));
   };
 
   const server = http.createServer((req, res) => {
     if (req.method === "OPTIONS") return send(res, 204, {});
     const url = new URL(req.url, "http://x");
-    const m = /^\/campaigns\/(\d+)\/(pledges|summary)$/.exec(url.pathname);
-    if (req.method === "GET" && url.pathname === "/health") return send(res, 200, { ok: true, eranos, token, chainId: Number(domain.chainId) });
-    if (req.method === "GET" && m) {
-      const list = [...(store.get(m[1])?.values() ?? [])];
-      if (m[2] === "pledges") return send(res, 200, list);
-      const total = list.reduce((a, p) => a + BigInt(p.value), 0n);
-      // Unsettled, off-chain pledges. Not proof of funds: balances are checked only at settlement.
-      return send(res, 200, { campaignId: m[1], pledges: list.length, totalSignedUnits: total.toString(), note: "signed pledges, not yet on-chain" });
-    }
-    if (req.method === "POST" && url.pathname === "/pledges") {
-      let body = "";
-      req.on("data", (d) => { body += d; if (body.length > MAX_BODY) req.destroy(); });
-      req.on("end", () => {
-        let j;
-        try { j = JSON.parse(body); } catch { return send(res, 400, { error: "invalid JSON" }); }
-        const v = verify(j.campaignId, j.pledge ?? {});
-        if (!v.ok) return send(res, 400, { error: v.error });
-        const key = String(j.campaignId);
-        if (!store.has(key)) store.set(key, new Map());
-        if (store.get(key).size >= 500) return send(res, 429, { error: "campaign pledge limit reached" });
-        store.get(key).set(v.nonce, serializePledge({ ...j.pledge, value: BigInt(j.pledge.value), validAfter: BigInt(j.pledge.validAfter), validBefore: BigInt(j.pledge.validBefore) }));
-        persist();
-        send(res, 201, { ok: true, nonce: v.nonce });
-      });
-      return;
-    }
-    send(res, 404, { error: "not found" });
+    const reply = (r) => send(res, r.code, r.body);
+    const fail = (e) => send(res, 500, { error: `board error: ${e.message}` });
+    if (req.method !== "POST") return handle(req.method, url.pathname).then(reply, fail);
+    let body = "";
+    req.on("data", (d) => { body += d; if (body.length > MAX_BODY) req.destroy(); });
+    req.on("end", () => {
+      let j = null;
+      try { j = JSON.parse(body); } catch { /* handle() answers 400 */ }
+      handle("POST", url.pathname, j).then(reply, fail);
+    });
   });
-  return { server, verify, store };
+  return { server, verify, store, handle };
 }
 
 if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {

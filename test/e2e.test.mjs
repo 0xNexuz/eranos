@@ -94,6 +94,67 @@ describe("pledge board", () => {
   });
 });
 
+describe("pledge board as a serverless function (api/board.mjs) with a fake Redis", () => {
+  // Minimal stand-in for the Upstash REST API: POST [command, ...args] -> { result }.
+  const fakeRedis = () => {
+    const h = new Map();
+    const fetchImpl = async (_url, init) => {
+      const [c, key, f, v] = JSON.parse(init.body);
+      if (!h.has(key)) h.set(key, new Map());
+      const m = h.get(key);
+      const result = c === "HSET" ? (m.set(f, v), 1) : c === "HVALS" ? [...m.values()] : c === "HLEN" ? m.size : null;
+      return { ok: true, status: 200, json: async () => ({ result }) };
+    };
+    return { h, fetchImpl };
+  };
+  const call = async (handler, method, p, body) => {
+    const res = { headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(t) { this.text = t; } };
+    await handler({ method, query: { p }, body }, res);
+    return { code: res.statusCode, json: JSON.parse(res.text) };
+  };
+  let makeHandler;
+  before(async () => {
+    process.env.TOKEN = tokenAddr; process.env.ERANOS = eranosAddr; process.env.CHAIN_ID = String(chainId);
+    ({ makeHandler } = await import("../api/board.mjs"));
+  });
+  const signed = async (campaignId) => {
+    const w = ethers.Wallet.createRandom();
+    const { pledge } = await signPledge({ signer: w, domain: tokenDomain({ chainId, token: tokenAddr }), eranos: eranosAddr, campaignId, value: U(5), validBefore: BigInt(Math.floor(Date.now() / 1000)) + 86400n });
+    return serializePledge(pledge);
+  };
+
+  it("stores verified pledges in Redis and survives a cold start (a fresh handler reads them back)", async () => {
+    const redis = fakeRedis();
+    const env = { KV_REST_API_URL: "https://fake", KV_REST_API_TOKEN: "t" };
+    const h1 = makeHandler({ env, fetchImpl: redis.fetchImpl });
+    expect((await call(h1, "POST", "pledges", { campaignId: "7", pledge: await signed(7n) })).code).to.equal(201);
+    expect((await call(h1, "POST", "pledges", JSON.stringify({ campaignId: "7", pledge: await signed(7n) }))).code).to.equal(201); // string body
+    const h2 = makeHandler({ env, fetchImpl: redis.fetchImpl }); // new instance, same store
+    const list = await call(h2, "GET", "campaigns/7/pledges");
+    expect(list.json.length).to.equal(2);
+    const sum = await call(h2, "GET", "campaigns/7/summary");
+    expect(sum.json.totalSignedUnits).to.equal(U(10).toString());
+    expect((await call(h2, "GET", "health")).json.storage).to.equal("redis");
+  });
+
+  it("rejects a pledge signed for another campaign, and unknown paths", async () => {
+    const redis = fakeRedis();
+    const h = makeHandler({ env: { KV_REST_API_URL: "https://fake", KV_REST_API_TOKEN: "t" }, fetchImpl: redis.fetchImpl });
+    const r = await call(h, "POST", "pledges", { campaignId: "8", pledge: await signed(7n) });
+    expect(r.code).to.equal(400);
+    expect(redis.h.size).to.equal(0);
+    expect((await call(h, "GET", "nope")).code).to.equal(404);
+  });
+
+  it("refuses to accept pledges when no storage is configured, instead of losing them", async () => {
+    const h = makeHandler({ env: {} });
+    expect((await call(h, "POST", "pledges", { campaignId: "7", pledge: await signed(7n) })).code).to.equal(503);
+    const health = await call(h, "GET", "health");
+    expect(health.json.ok).to.equal(false);
+    expect(health.json.storage).to.equal("NOT CONFIGURED");
+  });
+});
+
 describe("demo + settle scripts", () => {
   it("runs the whole flow through the board: backers hold zero gas, creator is paid exactly the goal", async function () {
     this.timeout(60000);

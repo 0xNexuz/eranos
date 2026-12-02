@@ -46,7 +46,7 @@ The whole design leans on tUSD8's EIP-3009 support: per-pledge random nonces, `v
 
 | Claim | Status | Evidence |
 |---|---|---|
-| Contract logic is correct under the attacks listed in the threat model | **Real, local** | 31 unit/property tests + 10 end-to-end tests, all passing, on an in-memory EVM with the Shanghai hardfork |
+| Contract logic is correct under the attacks listed in the threat model | **Real, local** | 31 unit/property tests + 13 end-to-end tests, all passing, on an in-memory EVM with the Shanghai hardfork |
 | Tests can actually fail | **Real, local** | `npm run mutation`: 6 deliberate safety breaks, all 6 caught |
 | Token used in the local tests | **MOCK** | `src/mocks/MockTUSD8.sol` reproduces EIP-3009 semantics. It is not the real tUSD8 |
 | Real tUSD8 supports what Eranos needs | **Real, Aevum testnet** | `npm run preflight` passes (read-only; anyone can re-run it) |
@@ -62,7 +62,7 @@ The whole design leans on tUSD8's EIP-3009 support: per-pledge random nonces, `v
 
 ```bash
 npm install
-npm run test:all          # 31 + 10 tests, local, no network needed
+npm run test:all          # 31 + 13 tests, local, no network needed
 npm run mutation          # prove the tests catch broken safety checks
 
 # Against the real chain (testnet key only, never a real key):
@@ -94,6 +94,7 @@ Aevum's block gas limit is 30M. A 100-pledge settle has only been measured local
 
 * **One-transaction settlement**, capped at 100 pledges per campaign.
 * **Pledges are promises.** A backer can empty their balance before settlement; that pledge is skipped and the goal may then fail.
+* **Hosted board:** on Vercel the board runs as a serverless function (`api/board.mjs`) and keeps pledges in a hosted Redis store. It holds no keys or funds; if the store is not connected it refuses pledges (HTTP 503) rather than lose them.
 * **The pledge board is a liveness dependency, not a custody risk.** It can withhold pledges; it cannot move money. Anyone holding the signatures can settle.
 * **No milestone release.** The creator receives everything at once on success. That is the MVP trade-off.
 * After the deadline anyone may settle with a subset of pledges that still reaches the goal, so the creator should settle before the deadline to collect all of them.
@@ -112,6 +113,7 @@ src/Eranos.sol            the contract
 src/mocks/                MOCKS ONLY: token, ERC-1271 wallet, hostile token
 sdk/pledge.mjs            signing + nonce logic shared by tests, board, scripts and UI
 server/board.mjs          pledge board (verifies and stores signed pledges)
+api/board.mjs             the same board as a Vercel serverless function (Redis storage)
 scripts/                  compile, preflight, deploy, demo, settle, evidence, mutation-check
 test/                     unit + property tests, end-to-end rehearsal
 web/index.html            single-file UI (untested in a browser)

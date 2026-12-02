@@ -1,12 +1,30 @@
 {
-  "installCommand": "echo 'static site: nothing to install'",
-  "buildCommand": "echo 'static site: nothing to build'",
-  "outputDirectory": ".",
+  "installCommand": "npm install --omit=dev",
+  "buildCommand": "mkdir -p dist && cp -r web sdk dist/ && (cp -r deployments dist/ || true)",
+  "outputDirectory": "dist",
   "redirects": [
     {
       "source": "/",
       "destination": "/web/",
       "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/board/health",
+      "destination": "/api/board?p=health"
+    },
+    {
+      "source": "/board/pledges",
+      "destination": "/api/board?p=pledges"
+    },
+    {
+      "source": "/board/campaigns/:id/pledges",
+      "destination": "/api/board?p=campaigns/:id/pledges"
+    },
+    {
+      "source": "/board/campaigns/:id/summary",
+      "destination": "/api/board?p=campaigns/:id/summary"
     }
   ]
 }
