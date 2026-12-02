@@ -1,0 +1,148 @@
+// End-to-end rehearsal on the LOCAL test chain with the MOCK token: preflight, pledge board,
+// demo script and settle script, using the same code paths the Aevum run will use.
+// This is not evidence about Aevum or the real tUSD8.
+import { expect } from "chai";
+import { ethers } from "ethers";
+import { startNode, stopNode, deploy, snapshot, revert } from "./harness.mjs";
+import { createBoard } from "../server/board.mjs";
+import { preflight } from "../scripts/lib.mjs";
+import { runDemo } from "../scripts/demo.mjs";
+import { settleFromPledges } from "../scripts/settle.mjs";
+import { tokenDomain, signPledge, serializePledge, toUnits } from "../sdk/pledge.mjs";
+
+const U = toUnits;
+let provider, deployer, creator, token, eranos, tokenAddr, eranosAddr, chainId, snap, board, boardUrl;
+
+before(async function () {
+  this.timeout(120000);
+  provider = await startNode();
+  [deployer, creator] = await Promise.all([0, 1].map((i) => provider.getSigner(i)));
+  chainId = (await provider.getNetwork()).chainId;
+  token = await deploy("MockTUSD8", deployer);
+  tokenAddr = await token.getAddress();
+  eranos = await deploy("Eranos", deployer, tokenAddr);
+  eranosAddr = await eranos.getAddress();
+  board = createBoard({ token: tokenAddr, eranos: eranosAddr, chainId: Number(chainId) });
+  await new Promise((r) => board.server.listen(0, "127.0.0.1", r));
+  boardUrl = `http://127.0.0.1:${board.server.address().port}`;
+});
+after(() => { board?.server.close(); stopNode(); });
+beforeEach(async () => { snap = await snapshot(provider); });
+afterEach(async () => { await revert(provider, snap); board.store.clear(); });
+
+describe("preflight script logic", () => {
+  it("passes against a token that has the EIP-3009 surface and a matching domain", async () => {
+    const r = await preflight(provider, { token: tokenAddr, chainId: Number(chainId) });
+    const failed = r.checks.filter((c) => c.status === "FAIL");
+    expect(failed, JSON.stringify(failed)).to.have.length(0);
+    expect(r.ok).to.equal(true);
+    expect(r.unproven, "mock token surfaces revert data, so the probe should be conclusive").to.equal(false);
+    expect(r.checks.find((c) => c.name === "receiveWithAuthorization call probe").status).to.equal("PASS");
+    expect(r.gasLimit > 0n).to.equal(true);
+  });
+  it("fails for an address that is not an EIP-3009 token (it would block deployment)", async () => {
+    const r = await preflight(provider, { token: eranosAddr, chainId: Number(chainId) });
+    expect(r.ok).to.equal(false);
+    // The selector scan alone is fooled (Eranos CALLS that function, so its bytecode contains the selector),
+    // which is exactly why the call probe exists: it must not report PASS for a non-implementer.
+    expect(r.checks.find((c) => c.name === "receiveWithAuthorization call probe").status).to.not.equal("PASS");
+    expect(r.unproven).to.equal(true);
+  });
+  it("fails for an address with no code and for the wrong chain id", async () => {
+    expect((await preflight(provider, { token: ethers.Wallet.createRandom().address, chainId: Number(chainId) })).ok).to.equal(false);
+    expect((await preflight(provider, { token: tokenAddr, chainId: 44005 })).ok).to.equal(false);
+  });
+});
+
+describe("pledge board", () => {
+  const post = (body) => fetch(`${boardUrl}/pledges`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const domainOf = () => tokenDomain({ chainId, token: tokenAddr });
+  const sign = async (campaignId, over = {}) => {
+    const w = ethers.Wallet.createRandom();
+    const { pledge } = await signPledge({ signer: w, domain: domainOf(), eranos: eranosAddr, campaignId, value: U(5), validBefore: BigInt(Math.floor(Date.now() / 1000)) + 86400n, ...over });
+    return serializePledge(pledge);
+  };
+
+  it("accepts a valid pledge and reports totals as signed-not-settled", async () => {
+    const r = await post({ campaignId: "1", pledge: await sign(1n) });
+    expect(r.status).to.equal(201);
+    const s = await (await fetch(`${boardUrl}/campaigns/1/summary`)).json();
+    expect(s.pledges).to.equal(1);
+    expect(s.totalSignedUnits).to.equal(U(5).toString());
+    expect(s.note).to.contain("not yet on-chain");
+  });
+  it("rejects a pledge posted under the wrong campaign (nonce binding)", async () => {
+    const r = await post({ campaignId: "2", pledge: await sign(1n) });
+    expect(r.status).to.equal(400);
+    expect((await r.json()).error).to.contain("signature does not match");
+  });
+  it("rejects tampered values, expired windows, bad signatures and malformed input", async () => {
+    const good = await sign(1n);
+    expect((await post({ campaignId: "1", pledge: { ...good, value: U(500).toString() } })).status).to.equal(400);
+    expect((await post({ campaignId: "1", pledge: await sign(1n, { validBefore: 5n }) })).status).to.equal(400);
+    expect((await post({ campaignId: "1", pledge: { ...good, signature: "0x1234" } })).status).to.equal(400);
+    expect((await post({ campaignId: "abc", pledge: good })).status).to.equal(400);
+    const bad = await fetch(`${boardUrl}/pledges`, { method: "POST", body: "not json" });
+    expect(bad.status).to.equal(400);
+    expect((await (await fetch(`${boardUrl}/campaigns/1/summary`)).json()).pledges).to.equal(0);
+  });
+  it("is idempotent for the same pledge", async () => {
+    const p = await sign(1n);
+    await post({ campaignId: "1", pledge: p });
+    await post({ campaignId: "1", pledge: p });
+    expect((await (await fetch(`${boardUrl}/campaigns/1/summary`)).json()).pledges).to.equal(1);
+  });
+});
+
+describe("demo + settle scripts", () => {
+  it("runs the whole flow through the board: backers hold zero gas, creator is paid exactly the goal", async function () {
+    this.timeout(60000);
+    await (await token.mint(await creator.getAddress(), U(100))).wait();
+    const logs = [];
+    const res = await runDemo({
+      signer: creator, eranos: eranosAddr, token: tokenAddr, chainId: Number(chainId),
+      backers: 4, pledgeEach: "2.5", boardUrl, log: (m) => logs.push(m),
+    });
+    // 4 x 2.5 = 10 tUSD8 seeded to backers then pulled back to the creator: net change is 0 for the creator,
+    // so assert on the contract's own accounting and the backers' end state instead.
+    expect(res.raised).to.equal(U(10));
+    expect(res.accepted).to.equal(4n);
+    for (const w of res.wallets) {
+      expect(await provider.getBalance(w.address)).to.equal(0n); // never sent a tx, never held gas
+      expect(await token.balanceOf(w.address)).to.equal(0n);
+    }
+    expect(await token.balanceOf(eranosAddr)).to.equal(0n);
+    expect(logs.join("\n")).to.contain("nothing has moved on-chain yet");
+  });
+
+  it("evidence script rebuilds the funded campaign from chain logs (small chunks, like a capped RPC)", async function () {
+    this.timeout(60000);
+    const { collectEvidence, renderEvidence } = await import("../scripts/evidence.mjs");
+    // Each test starts from a reverted chain, so create the on-chain history here.
+    await (await token.mint(await creator.getAddress(), U(100))).wait();
+    await runDemo({ signer: creator, eranos: eranosAddr, token: tokenAddr, chainId: Number(chainId), backers: 4, pledgeEach: "2.5", boardUrl, log: () => {} });
+    const deployment = { address: eranosAddr, blockNumber: 0, chainId: Number(chainId), token: tokenAddr, txHash: ethers.ZeroHash, gasUsed: "0", solc: "x", evmVersion: "shanghai" };
+    const ev = await collectEvidence({ provider, deployment, chunk: 3 });
+    const funded = ev.campaigns.filter((k) => k.settleTx);
+    expect(funded.length).to.equal(1);
+    expect(funded[0].raised).to.equal(U(10));
+    expect(funded[0].accepted).to.equal(4);
+    expect(funded[0].settleStatus).to.equal(1);
+    const md = renderEvidence({ deployment, ...ev });
+    expect(md).to.contain(funded[0].settleTx);
+    expect(md).to.contain("Funded, 10.0 paid to creator");
+  });
+
+  it("refuses to send when pledges fall short, reports the shortfall, and moves nothing", async () => {
+    const expiry = BigInt((await provider.getBlock("latest")).timestamp) + 3600n;
+    await (await eranos.connect(creator).createCampaign(U(10), expiry, "")).wait();
+    const w = ethers.Wallet.createRandom();
+    await (await token.mint(w.address, U(4))).wait();
+    const { pledge } = await signPledge({ signer: w, domain: tokenDomain({ chainId, token: tokenAddr }), eranos: eranosAddr, campaignId: 1n, value: U(4), validBefore: expiry + 86400n });
+    let msg = "";
+    try { await settleFromPledges({ signer: creator, eranos: eranosAddr, campaignId: 1n, pledges: [pledge], log: () => {} }); } catch (e) { msg = e.message; }
+    expect(msg).to.contain("goal not met: 4.0 of 10.0 tUSD8");
+    expect(msg).to.contain("Nothing was sent");
+    expect(await token.balanceOf(w.address)).to.equal(U(4));
+  });
+});

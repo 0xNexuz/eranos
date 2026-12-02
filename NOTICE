@@ -1,0 +1,15 @@
+Eranos is MIT licensed (see LICENSE).
+
+Dependencies (all permissive; versions pinned in package.json / package-lock.json):
+  ethers      MIT   https://github.com/ethers-io/ethers.js
+  solc        MIT   https://github.com/ethereum/solc-js        (compiler 0.8.23, GPL-3.0 compiler binary distributed via solc-js)
+  hardhat     MIT   https://github.com/NomicFoundation/hardhat (used only as a local in-memory test node)
+  mocha       MIT   https://github.com/mochajs/mocha
+  chai        MIT   https://github.com/chaijs/chai
+
+Standards implemented from public specifications (no code copied):
+  EIP-3009  Transfer With Authorization
+  EIP-712   Typed structured data hashing and signing
+  ERC-1271  Standard Signature Validation Method for Contracts
+
+src/mocks/MockTUSD8.sol is an original test double that follows the EIP-3009 specification. It is not the real tUSD8.

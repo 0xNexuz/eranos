@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eranos · pledge now, pay only if the goal is met</title>
+<script type="importmap">{"imports":{"ethers":"https://esm.sh/ethers@6.13.4"}}</script>
+<style>
+  :root { --bg:#14120f; --panel:#1d1a16; --line:#332e27; --ink:#efe9de; --mute:#a39a8a; --accent:#e0a526; --ok:#7fb069; --bad:#e26d5c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  p.lead { color: var(--mute); margin: 0 0 24px; max-width: 56ch; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin-bottom: 16px; }
+  label { display:block; font-size: 13px; color: var(--mute); margin: 12px 0 4px; }
+  input, textarea { width:100%; background: var(--bg); color: var(--ink); border:1px solid var(--line); border-radius:6px; padding:10px 12px; font: inherit; }
+  input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { background: var(--accent); color:#1a1405; border:0; border-radius:6px; padding:10px 16px; font: inherit; font-weight:600; cursor:pointer; margin-top:14px; }
+  button.secondary { background: transparent; color: var(--ink); border:1px solid var(--line); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; } .row > * { flex:1 1 160px; }
+  .bar { height:10px; background: var(--bg); border:1px solid var(--line); border-radius:99px; overflow:hidden; margin:10px 0 6px; }
+  .bar > div { height:100%; background: var(--accent); width:0; transition: width .3s; }
+  .chip { display:inline-block; font-size:12px; padding:2px 8px; border:1px solid var(--line); border-radius:99px; color:var(--mute); margin-right:6px; }
+  .chip.ok { color:var(--ok); border-color:var(--ok); } .chip.bad { color:var(--bad); border-color:var(--bad); }
+  #status { position: sticky; top: 0; z-index: 2; margin: 0 -20px 16px; padding: 10px 20px; background: var(--bg); border-bottom: 1px solid var(--line); min-height: 44px; color: var(--mute); }
+  #status.err { color: var(--bad); } #status.ok { color: var(--ok); }
+  .mute { color: var(--mute); font-size: 14px; } code { font-family: ui-monospace,Menlo,Consolas,monospace; font-size: 13px; word-break: break-all; }
+  a { color: var(--accent); }
+  .how { display:grid; grid-template-columns: repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:16px; }
+  .how div { border-left: 2px solid var(--line); padding-left: 12px; color: var(--mute); font-size: 14px; } .how b { color: var(--ink); display:block; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Eranos</h1>
+  <p class="lead">Back a campaign by signing a pledge. No money moves when you sign. It moves in one transaction only if the goal is met; otherwise it never moves. Testnet only, unaudited.</p>
+
+  <div id="status" role="status" aria-live="polite">Not connected.</div>
+
+  <div class="how">
+    <div><b>1. Sign</b>You sign a pledge off-chain. No gas, no deposit.</div>
+    <div><b>2. Settle</b>When pledges add up to the goal, one transaction pulls them and pays the creator.</div>
+    <div><b>3. Or nothing</b>If the goal is missed the transaction reverts. You never paid, so there is nothing to refund.</div>
+  </div>
+
+  <section>
+    <h2>Connection</h2>
+    <div class="row">
+      <div><label for="eranos">Eranos contract</label><input id="eranos" spellcheck="false" placeholder="0x…"></div>
+      <div><label for="board">Pledge board URL</label><input id="board" spellcheck="false" placeholder="http://127.0.0.1:8787"></div>
+    </div>
+    <button id="connect">Connect wallet</button>
+    <span class="mute" id="who"></span>
+  </section>
+
+  <section>
+    <h2>Create a campaign</h2>
+    <label for="title">Title</label><input id="title" maxlength="80" placeholder="e.g. Community borehole, Ward 4">
+    <label for="desc">What the money is for</label><textarea id="desc" rows="2" maxlength="300"></textarea>
+    <div class="row">
+      <div><label for="goal">Goal (tUSD8)</label><input id="goal" inputmode="decimal" placeholder="100"></div>
+      <div><label for="days">Pledging open for (days)</label><input id="days" inputmode="numeric" value="7"></div>
+    </div>
+    <button id="create" disabled>Create campaign</button>
+    <p class="mute">Needs a little tQDAY for gas. Backers need none.</p>
+  </section>
+
+  <section>
+    <h2>Campaign</h2>
+    <div class="row">
+      <div><label for="cid">Campaign ID</label><input id="cid" inputmode="numeric" placeholder="1"></div>
+      <div style="flex:0 0 auto;align-self:end"><button id="load" class="secondary" disabled>Load</button></div>
+    </div>
+    <div id="campaign" hidden>
+      <h2 id="c-title" style="margin-top:20px"></h2>
+      <p class="mute" id="c-desc"></p>
+      <div><span class="chip" id="c-state"></span><span class="chip" id="c-time"></span></div>
+      <div class="bar" aria-hidden="true"><div id="c-bar"></div></div>
+      <div id="c-nums" class="mute"></div>
+
+      <h2 style="margin-top:24px">Pledge</h2>
+      <div class="row">
+        <div><label for="amount">Amount (tUSD8)</label><input id="amount" inputmode="decimal" placeholder="10"></div>
+        <div style="flex:0 0 auto;align-self:end"><button id="pledge">Sign pledge</button></div>
+      </div>
+      <p class="mute" id="p-note">Signing does not move money. You can withdraw until the campaign settles.</p>
+      <div id="mine"></div>
+
+      <h2 style="margin-top:24px">Settle (creator)</h2>
+      <p class="mute">Before the deadline only the creator may settle. After it, anyone can, for three days. Proceeds always go to the creator.</p>
+      <button id="settle" class="secondary">Settle campaign</button>
+      <button id="cancel" class="secondary">Cancel campaign</button>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+import { ethers } from "ethers";
+import { signPledge, signCancel, tokenDomain, toUnits, fromUnits, serializePledge, deserializePledge } from "../sdk/pledge.mjs";
+
+const CHAIN = { id: 44005, hex: "0xabe5", name: "QDay Aevum Testnet", rpc: "https://rpc-test.qday.info", explorer: "https://explorer-test.qday.info" };
+const ABI = [
+  "function token() view returns (address)",
+  "function MAX_PLEDGES() view returns (uint256)",
+  "function createCampaign(uint256 goal, uint64 expiry, string metadataURI) returns (uint256)",
+  "function cancel(uint256 id)",
+  "function getCampaign(uint256 id) view returns (tuple(address creator,uint64 expiry,uint8 status,uint256 goal,uint256 raised,string metadataURI))",
+  "function settle(uint256 id, tuple(address from,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 salt,bytes signature)[] pledges)",
+  "event CampaignCreated(uint256 indexed id,address indexed creator,uint256 goal,uint64 expiry,string metadataURI)",
+  "event CampaignFunded(uint256 indexed id,address indexed creator,uint256 raised,uint256 pledgesAccepted)",
+  "error GoalNotMet(uint256 collected,uint256 goal)","error NotOpen()","error NotCreator()","error OnlyCreatorBeforeExpiry()","error SettleWindowClosed()",
+  "error BadBatch()","error UnknownCampaign()","error ZeroGoal()","error BadExpiry()","error UnexpectedTokenBehaviour()","error TransferFailed()","error Reentrancy()",
+];
+const TOKEN_ABI = [
+  "function balanceOf(address) view returns (uint256)",
+  "function cancelAuthorization(address authorizer, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)",
+];
+const STATES = ["Unknown", "Open", "Funded", "Cancelled"];
+const $ = (id) => document.getElementById(id);
+const state = { provider: null, signer: null, account: null, eranos: null, token: null, tokenAddr: null, campaign: null, id: null };
+
+const say = (msg, kind = "") => { const s = $("status"); s.textContent = msg; s.className = kind; };
+const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage can be unavailable; pledges stay on the board */ } };
+const explorerTx = (h) => `${CHAIN.explorer}/tx/${h}`;
+
+function friendly(e) {
+  const name = state.eranos?.interface.parseError(e?.data ?? e?.error?.data ?? e?.info?.error?.data ?? "0x")?.name;
+  const map = {
+    GoalNotMet: "The signed pledges do not add up to the goal yet. Nothing moved.",
+    OnlyCreatorBeforeExpiry: "Only the creator can settle before the deadline.",
+    SettleWindowClosed: "The settle window has closed for this campaign.",
+    NotOpen: "This campaign is not open (already funded or cancelled).",
+    NotCreator: "Only the campaign creator can do that.",
+  };
+  if (name && map[name]) return map[name];
+  if (e?.code === "ACTION_REJECTED" || e?.code === 4001) return "You cancelled the request in your wallet.";
+  return e?.shortMessage || e?.message || String(e);
+}
+
+async function ensureChain() {
+  const eth = window.ethereum;
+  try { await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: CHAIN.hex }] }); }
+  catch (e) {
+    if (e?.code !== 4902 && !/Unrecognized chain/i.test(e?.message || "")) throw e;
+    await eth.request({ method: "wallet_addEthereumChain", params: [{ chainId: CHAIN.hex, chainName: CHAIN.name,
+      nativeCurrency: { name: "tQDAY", symbol: "tQDAY", decimals: 18 }, rpcUrls: [CHAIN.rpc], blockExplorerUrls: [CHAIN.explorer] }] });
+  }
+}
+
+async function connect() {
+  if (!window.ethereum) return say("No wallet found. Install MetaMask (or any EIP-1193 wallet) and reload.", "err");
+  const addr = $("eranos").value.trim();
+  if (!ethers.isAddress(addr)) return say("Enter the deployed Eranos contract address first.", "err");
+  try {
+    say("Connecting…");
+    await window.ethereum.request({ method: "eth_requestAccounts" });
+    await ensureChain();
+    state.provider = new ethers.BrowserProvider(window.ethereum);
+    const net = await state.provider.getNetwork();
+    if (net.chainId !== BigInt(CHAIN.id)) return say(`Wrong network (chain ${net.chainId}). Switch to ${CHAIN.name}.`, "err");
+    state.signer = await state.provider.getSigner();
+    state.account = await state.signer.getAddress();
+    state.eranos = new ethers.Contract(addr, ABI, state.signer);
+    state.tokenAddr = await state.eranos.token();
+    state.token = new ethers.Contract(state.tokenAddr, TOKEN_ABI, state.signer);
+    $("who").textContent = ` Connected: ${state.account.slice(0, 6)}…${state.account.slice(-4)}`;
+    for (const id of ["create", "load"]) $(id).disabled = false;
+    say("Connected to Aevum testnet.", "ok");
+  } catch (e) { say(friendly(e), "err"); }
+}
+
+function parseMeta(uri) {
+  const prefix = "data:application/json;utf8,";
+  try { if (uri.startsWith(prefix)) { const m = JSON.parse(decodeURIComponent(uri.slice(prefix.length))); return { title: String(m.title || ""), description: String(m.description || "") }; } } catch { /* fall through */ }
+  return { title: "", description: uri };
+}
+
+async function boardGet(path) {
+  const base = $("board").value.trim().replace(/\/$/, "");
+  if (!base) throw new Error("Enter the pledge board URL.");
+  const r = await fetch(base + path);
+  if (!r.ok) throw new Error(`Pledge board error ${r.status}`);
+  return r.json();
+}
+
+async function create() {
+  const goalText = $("goal").value.trim(), days = Number($("days").value);
+  if (!/^\d+(\.\d{1,6})?$/.test(goalText) || Number(goalText) <= 0) return say("Goal must be a positive amount with at most 6 decimals.", "err");
+  if (!Number.isInteger(days) || days < 1 || days > 365) return say("Days must be a whole number from 1 to 365.", "err");
+  const meta = "data:application/json;utf8," + encodeURIComponent(JSON.stringify({ title: $("title").value.trim() || "Untitled campaign", description: $("desc").value.trim() }));
+  try {
+    say("Confirm in your wallet…");
+    const block = await state.provider.getBlock("latest");
+    const expiry = BigInt(block.timestamp) + BigInt(days) * 86400n;
+    const tx = await state.eranos.createCampaign(toUnits(goalText), expiry, meta);
+    say("Waiting for confirmation…");
+    const rc = await tx.wait();
+    const ev = rc.logs.map((l) => { try { return state.eranos.interface.parseLog(l); } catch { return null; } }).find((l) => l?.name === "CampaignCreated");
+    $("cid").value = ev.args.id.toString();
+    say(`Campaign ${ev.args.id} created.`, "ok");
+    await load();
+  } catch (e) { say(friendly(e), "err"); }
+}
+
+async function load() {
+  try {
+    const id = BigInt($("cid").value.trim());
+    const c = await state.eranos.getCampaign(id);
+    state.id = id; state.campaign = c;
+    const meta = parseMeta(c.metadataURI);
+    $("campaign").hidden = false;
+    $("c-title").textContent = meta.title || `Campaign ${id}`;
+    $("c-desc").textContent = meta.description;
+    const status = Number(c.status);
+    const now = Math.floor(Date.now() / 1000), exp = Number(c.expiry);
+    const st = $("c-state"); st.textContent = STATES[status]; st.className = "chip " + (status === 2 ? "ok" : status === 3 ? "bad" : "");
+    $("c-time").textContent = now < exp ? `${Math.ceil((exp - now) / 3600)} h left to pledge` : "pledging closed";
+    let signed = 0n, count = 0;
+    if (status === 1) { try { const s = await boardGet(`/campaigns/${id}/summary`); signed = BigInt(s.totalSignedUnits); count = s.pledges; } catch (e) { say(`Could not read the pledge board: ${e.message}`, "err"); } }
+    const shown = status === 2 ? c.raised : signed;
+    const pct = c.goal === 0n ? 0 : Math.min(100, Number((shown * 100n) / c.goal));
+    $("c-bar").style.width = pct + "%";
+    $("c-nums").textContent = status === 2
+      ? `Funded: ${fromUnits(c.raised)} tUSD8 raised (goal ${fromUnits(c.goal)}).`
+      : `${fromUnits(signed)} tUSD8 signed from ${count} pledge(s) of ${fromUnits(c.goal)} goal. Signed pledges are promises, not deposits: balances are checked when it settles.`;
+    const open = status === 1;
+    $("pledge").disabled = !open || now > exp;
+    $("settle").disabled = !open;
+    $("cancel").disabled = !open || c.creator.toLowerCase() !== state.account.toLowerCase();
+    renderMine();
+    say(`Loaded campaign ${id}.`, "ok");
+  } catch (e) { say(friendly(e), "err"); }
+}
+
+async function pledge() {
+  const amtText = $("amount").value.trim();
+  if (!/^\d+(\.\d{1,6})?$/.test(amtText) || Number(amtText) <= 0) return say("Amount must be positive with at most 6 decimals.", "err");
+  try {
+    const value = toUnits(amtText);
+    const bal = await state.token.balanceOf(state.account);
+    if (bal < value) say(`Heads up: you hold ${fromUnits(bal)} tUSD8, less than this pledge. It will be skipped at settlement unless you top up.`, "err");
+    const c = state.campaign;
+    const domain = tokenDomain({ chainId: CHAIN.id, token: state.tokenAddr });
+    say("Sign the pledge in your wallet (no gas, no transfer)…");
+    const { pledge, nonce } = await signPledge({ signer: state.signer, domain, eranos: await state.eranos.getAddress(), campaignId: state.id, value, validBefore: BigInt(c.expiry) + 3n * 86400n });
+    const base = $("board").value.trim().replace(/\/$/, "");
+    const r = await fetch(`${base}/pledges`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ campaignId: state.id.toString(), pledge: serializePledge(pledge) }) });
+    const j = await r.json();
+    if (!r.ok) return say(`Pledge board rejected it: ${j.error}`, "err");
+    const key = `eranos:${state.id}:${state.account}`;
+    lsSet(key, [...(lsGet(key) || []), { nonce, value: value.toString() }]);
+    say(`Pledge of ${amtText} tUSD8 signed and recorded. No money has moved.`, "ok");
+    await load();
+  } catch (e) { say(friendly(e), "err"); }
+}
+
+function renderMine() {
+  const box = $("mine"); box.textContent = "";
+  const mine = lsGet(`eranos:${state.id}:${state.account}`) || [];
+  for (const p of mine) {
+    const row = document.createElement("div"); row.className = "mute";
+    row.append(`Your pledge: ${fromUnits(BigInt(p.value))} tUSD8 `);
+    const b = document.createElement("button"); b.className = "secondary"; b.textContent = "Withdraw (needs a little gas)";
+    b.onclick = () => withdraw(p.nonce);
+    row.append(b); box.append(row);
+  }
+}
+
+async function withdraw(nonce) {
+  try {
+    say("Sign the withdrawal, then confirm the transaction…");
+    const domain = tokenDomain({ chainId: CHAIN.id, token: state.tokenAddr });
+    const c = await signCancel({ signer: state.signer, domain, nonce });
+    const tx = await state.token.cancelAuthorization(c.authorizer, c.nonce, c.v, c.r, c.s);
+    await tx.wait();
+    const key = `eranos:${state.id}:${state.account}`;
+    lsSet(key, (lsGet(key) || []).filter((p) => p.nonce !== nonce));
+    say("Pledge withdrawn. It can no longer be used.", "ok");
+    renderMine();
+  } catch (e) { say(friendly(e), "err"); }
+}
+
+async function settle() {
+  try {
+    const raw = await boardGet(`/campaigns/${state.id}/pledges`);
+    const max = Number(await state.eranos.MAX_PLEDGES());
+    const batch = raw.map(deserializePledge).slice(0, max);
+    if (!batch.length) return say("No signed pledges yet.", "err");
+    say("Simulating settlement first…");
+    await state.eranos.settle.staticCall(state.id, batch);
+    say("Confirm settlement in your wallet…");
+    const tx = await state.eranos.settle(state.id, batch);
+    const rc = await tx.wait();
+    const el = $("status"); el.className = "ok"; el.textContent = "Funded. ";
+    const a = document.createElement("a"); a.href = explorerTx(rc.hash); a.target = "_blank"; a.rel = "noopener"; a.textContent = "View transaction";
+    el.append(a);
+    await load();
+  } catch (e) {
+    const err = state.eranos.interface.parseError(e?.data ?? e?.error?.data ?? e?.info?.error?.data ?? "0x");
+    if (err?.name === "GoalNotMet") say(`Not enough valid pledges: ${fromUnits(err.args[0])} of ${fromUnits(err.args[1])} tUSD8 would settle. Nothing was sent.`, "err");
+    else say(friendly(e), "err");
+  }
+}
+
+async function cancel() {
+  try { const tx = await state.eranos.cancel(state.id); await tx.wait(); say("Campaign cancelled. Outstanding pledges can never settle.", "ok"); await load(); }
+  catch (e) { say(friendly(e), "err"); }
+}
+
+// Defaults from the query string, then from a deployment record if present.
+const q = new URLSearchParams(location.search);
+if (q.get("eranos")) $("eranos").value = q.get("eranos");
+if (q.get("board")) $("board").value = q.get("board");
+// Hosted default for the pledge board (web/config.json); the field stays editable.
+fetch("./config.json").then((r) => (r.ok ? r.json() : null)).then((c) => { if (c?.board && !$("board").value) $("board").value = c.board; }).catch(() => {});
+fetch("../deployments/chain-44005.json").then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && !$("eranos").value) $("eranos").value = d.address; }).catch(() => {});
+
+$("connect").onclick = connect; $("create").onclick = create; $("load").onclick = load;
+$("pledge").onclick = pledge; $("settle").onclick = settle; $("cancel").onclick = cancel;
+</script>
+</body>
+</html>

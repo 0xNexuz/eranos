@@ -1,0 +1,118 @@
+# Eranos
+
+**Pledge now. Pay only if the goal is met.** All-or-nothing crowdfunding on QDay Aevum, settled in tUSD8 with signed EIP-3009 pledges.
+
+Entry for Aevum Builder Challenge #1, **Crowdfunding** track, by [0xNexuz](https://github.com/0xNexuz). Testnet only, unaudited.
+*Eranos (ἔρανος) is the ancient Greek word for a communal fund that members each contribute to.*
+
+> **Status:** deployed on Aevum testnet (chain 44005) at
+> [`0xA23288e855A70925C27De5616548BFe05f50FACa`](https://explorer-test.qday.info/address/0xA23288e855A70925C27De5616548BFe05f50FACa)
+> and settled against the real tUSD8. Transaction links are in [docs/EVIDENCE.md](docs/EVIDENCE.md), which is generated from the chain.
+> Unaudited; testnet only.
+
+## The problem
+
+Crowdfunding either takes your money up front and runs a refund process if the goal fails, or collects promises that are not binding.
+Both put the risk on backers: locked funds, a creator who can vanish, or an escrow contract that has to get refunds right.
+
+## How it works
+
+```
+  backer                         pledge board (optional)            Eranos contract           tUSD8
+    | sign ReceiveWithAuthorization  |                                    |                      |
+    |  to = Eranos, value, nonce     |                                    |                      |
+    |  (nonce commits to campaign)   |                                    |                      |
+    |------------------------------->| verifies signature, stores         |                      |
+    |   no gas, no transfer          |                                    |                      |
+    |                                |        settle(campaign, pledges)   |                      |
+    |                                |----------------------------------->| for each pledge:     |
+    |                                |                                    | receiveWithAuth ---->| moves backer -> Eranos
+    |                                |                                    | goal met? yes: pay creator, same tx
+    |                                |                                    |          no:  REVERT, nothing moved
+```
+
+* A backer signs once, off-chain. **No deposit, no gas.** Signing moves nothing.
+* `settle` pulls every valid pledge and pays the creator in **one transaction, or reverts**. There is no escrow balance and no refund path to get wrong.
+* Each pledge can only pay the Eranos contract (`receiveWithAuthorization` is payee-only), and its nonce is bound to one campaign, so it cannot be redirected to another campaign or to the settler.
+* Before the deadline only the creator may settle (so nobody can front-run with a minimal subset). After it, anyone may, for 3 days. Proceeds always go to the creator.
+* A backer can withdraw before settlement by signing `CancelAuthorization` on the token.
+* Smart-wallet pledges (ERC-1271, for example a post-quantum account) use the token's `bytes signature` overload.
+
+## Why it needs Aevum's stablecoin
+
+The whole design leans on tUSD8's EIP-3009 support: per-pledge random nonces, `validAfter/validBefore` windows, payee-bound `receive`, and `cancelAuthorization`. Without it this would be a normal escrow. `npm run preflight` checks this against the live chain before any deploy. Result on 2 Dec 2026: tUSD8 is a FiatTokenV2-style token behind a proxy (implementation `0xD6bE708F41b07b2F4A7B48889b8e16626e317597`); a deliberately wrong `receiveWithAuthorization` call is rejected with "FiatTokenV2: caller must be the payee"; both signature overloads, `cancelAuthorization` and `authorizationState` are present; the EIP-712 domain is `tUSD8` / version `2`.
+
+## Evidence: what is real and what is not
+
+| Claim | Status | Evidence |
+|---|---|---|
+| Contract logic is correct under the attacks listed in the threat model | **Real, local** | 31 unit/property tests + 10 end-to-end tests, all passing, on an in-memory EVM with the Shanghai hardfork |
+| Tests can actually fail | **Real, local** | `npm run mutation`: 6 deliberate safety breaks, all 6 caught |
+| Token used in the local tests | **MOCK** | `src/mocks/MockTUSD8.sol` reproduces EIP-3009 semantics. It is not the real tUSD8 |
+| Real tUSD8 supports what Eranos needs | **Real, Aevum testnet** | `npm run preflight` passes (read-only; anyone can re-run it) |
+| Deployed on Aevum testnet | **Real, Aevum testnet** | Deploy tx [`0xc7f1d2dd…fe10da`](https://explorer-test.qday.info/tx/0xc7f1d2ddcd5bdcd980c2be82d7329fc4f0cfd63647536bd8640347d8c0fe10da), block 4666823, 1,208,342 gas |
+| Pledges settle with the real tUSD8 | **Real, Aevum testnet** | Funded campaigns with settle tx links and gas in [docs/EVIDENCE.md](docs/EVIDENCE.md) (`npm run evidence` regenerates it from chain logs). Backers in those runs held zero gas |
+| Behaviour not yet exercised on Aevum | **Local only** | Failure paths (goal not met, replay, withdrawal, smart-wallet pledges, hostile token) are proven in the local tests, not on the live chain |
+| Aevum block gas limit | **Real** | 30,000,000 (read by preflight) |
+| Web UI works in a wallet | **UNTESTED** | Syntax-checked only; never run in a browser |
+| Pledge board, demo and settle scripts | **Real, local** | Exercised by the end-to-end tests against the local chain |
+| Randomised testing | **Seeded JS model**, not Foundry fuzzing | 120 scenarios: 68 funded, 52 reverted, 324 pledges accepted, 479 skipped |
+
+## Quickstart
+
+```bash
+npm install
+npm run test:all          # 31 + 10 tests, local, no network needed
+npm run mutation          # prove the tests catch broken safety checks
+
+# Against the real chain (testnet key only, never a real key):
+npm run preflight                                   # read-only; must pass before deploying
+PRIVATE_KEY=0x... npm run deploy                    # refuses to run if preflight fails
+TOKEN=0x... ERANOS=0x... npm run board              # pledge board on :8787
+PRIVATE_KEY=0x... ERANOS=0x... BOARD_URL=http://127.0.0.1:8787 npm run demo
+npm run evidence                                    # rebuild docs/EVIDENCE.md from chain logs
+npm run web                                         # then open http://localhost:8080/web/
+```
+
+Compiled with solc-js 0.8.23 for the Shanghai EVM (Aevum has no Cancun opcodes, per other entrants; a test asserts the bytecode contains none).
+Foundry/Hardhat compilation was **not run**; the code is plain Solidity 0.8.23.
+
+## Gas
+
+On Aevum with the real tUSD8, see the settle() gas column in [docs/EVIDENCE.md](docs/EVIDENCE.md). Local figures with the mock token, for scale:
+
+| settle() pledges | gas |
+|---|---|
+| 1 | ~131k |
+| 10 | ~530k |
+| 50 | ~2.30M |
+| 100 (`MAX_PLEDGES`) | ~4.52M |
+
+Aevum's block gas limit is 30M. A 100-pledge settle has only been measured locally with the mock token.
+
+## Limitations
+
+* **One-transaction settlement**, capped at 100 pledges per campaign.
+* **Pledges are promises.** A backer can empty their balance before settlement; that pledge is skipped and the goal may then fail.
+* **The pledge board is a liveness dependency, not a custody risk.** It can withhold pledges; it cannot move money. Anyone holding the signatures can settle.
+* **No milestone release.** The creator receives everything at once on success. That is the MVP trade-off.
+* After the deadline anyone may settle with a subset of pledges that still reaches the goal, so the creator should settle before the deadline to collect all of them.
+* **Unaudited, testnet only.** See [THREAT_MODEL.md](THREAT_MODEL.md) for what the claims do not cover.
+
+## Rules compliance
+
+* All code in this repository was written on 2026-11-30, inside the build period (16 Nov to 11 Dec). Nothing is carried over from an earlier project.
+* Settlement targets Aevum testnet (chain 44005) and tUSD8 only; the local chain is used for tests.
+* MIT licence. Dependencies are listed in [NOTICE](NOTICE).
+
+## Layout
+
+```
+src/Eranos.sol            the contract
+src/mocks/                MOCKS ONLY: token, ERC-1271 wallet, hostile token
+sdk/pledge.mjs            signing + nonce logic shared by tests, board, scripts and UI
+server/board.mjs          pledge board (verifies and stores signed pledges)
+scripts/                  compile, preflight, deploy, demo, settle, evidence, mutation-check
+test/                     unit + property tests, end-to-end rehearsal
+web/index.html            single-file UI (untested in a browser)
+```

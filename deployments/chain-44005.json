@@ -1,0 +1,13 @@
+{
+  "contract": "Eranos",
+  "address": "0xA23288e855A70925C27De5616548BFe05f50FACa",
+  "token": "0x456569838f1d43009A91ebA4263147Afd7233483",
+  "chainId": 44005,
+  "deployer": "0xDd8759d6a4C6B6Bc881ba7f4a623192c0AdD87f1",
+  "txHash": "0xc7f1d2ddcd5bdcd980c2be82d7329fc4f0cfd63647536bd8640347d8c0fe10da",
+  "blockNumber": 4666823,
+  "gasUsed": "1208342",
+  "solc": "0.8.23+commit.f704f362.Emscripten.clang",
+  "evmVersion": "shanghai",
+  "explorer": "https://explorer-test.qday.info/address/0xA23288e855A70925C27De5616548BFe05f50FACa"
+}
