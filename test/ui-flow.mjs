@@ -114,6 +114,20 @@ try {
   w.localStorage.clear(); $("load").click();
   await until(() => /Settlement receipt/.test($("c-receipt").textContent), "receipt from chain logs");
   assert(!/Withdraw/.test($("mine").textContent), "no withdraw button on a closed campaign");
+
+  // Two installed wallets announce themselves (EIP-6963): the visitor must be offered a choice.
+  const fake = (account) => ({ on() {}, request: (a) => (a.method === "eth_requestAccounts" || a.method === "eth_accounts" ? Promise.resolve([account]) : w.ethereum.request(a)) });
+  const announce = (uuid, name, account, icon) => w.dispatchEvent(new w.CustomEvent("eip6963:announceProvider", { detail: { info: { uuid, name, icon, rdns: "test." + uuid }, provider: fake(account) } }));
+  announce("one", "Wallet One", A, "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>");
+  announce("two", "Wallet Two", B, "https://example.com/remote-icon.png");
+  $("connect").click();
+  await until(() => !$("wallets").hidden, "wallet picker opens");
+  const opts = [...$("wallet-list").querySelectorAll("button")];
+  assert(opts.length === 2 && /Wallet One/.test(opts[0].textContent) && /Wallet Two/.test(opts[1].textContent), "picker lists both installed wallets");
+  assert(opts[0].querySelector("img") && !opts[1].querySelector("img"), "inline icons are shown, remote icon URLs are not loaded");
+  opts[1].click();
+  await until(() => /with Wallet Two/.test(status()), "connect through the chosen wallet");
+  assert($("wallets").hidden && $("who").textContent.toLowerCase().includes(B.slice(0, 6).toLowerCase()), "connected with the wallet that was picked");
 } catch (e) { console.error("CRASH", e); failures++; }
 finally { fs.rmSync(tmp, { force: true }); board.server.close(); stopNode(); }
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nUI flow: all checks passed");

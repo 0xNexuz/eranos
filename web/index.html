@@ -88,6 +88,15 @@
   details { margin-top: 40px; border-top:1px solid var(--rule); padding-top:16px; color:var(--soft); }
   summary { cursor:pointer; font-size:15px; }
 
+  /* Wallet picker */
+  #wallets { position: fixed; inset: 0; z-index: 8; display:grid; place-items:center; background: rgba(20,17,13,.38); animation: fade .2s both; padding: 16px; }
+  #wallets .sheet { width: min(420px, 100%); background: var(--paper); border-radius: 24px; padding: 26px; box-shadow: 0 24px 60px rgba(20,17,13,.3); animation: rise .35s var(--ease) both; }
+  #wallets h2 { font-size: 24px; margin-bottom: 6px; }
+  #wallets .opt { display:flex; align-items:center; gap:14px; width:100%; margin-top:10px; padding:12px 16px; border-radius:16px; background: var(--sheet); color: var(--ink); border:1px solid var(--rule); text-align:left; font-weight:600; }
+  #wallets .opt:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+  #wallets .opt img, #wallets .opt .ph { width:32px; height:32px; border-radius:8px; flex:none; } #wallets .opt .ph { background: var(--pot); }
+  #wallets .close { background: transparent; color: var(--soft); border:0; padding:8px 0; margin-top:14px; font-weight:500; }
+
   /* One message at a time, always in the same place */
   #status { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 5; max-width: min(92vw, 640px); background: var(--ink); color: var(--paper); border-radius: 18px; padding: 12px 20px; font-size: 15px; box-shadow: 0 10px 30px rgba(20,17,13,.22); }
   #status.err { background: var(--coal); } #status.ok::before { content:""; display:inline-block; width:9px; height:9px; margin-right:10px; background: var(--ember); }
@@ -201,6 +210,15 @@
   <span>Aevum Builder Challenge 2026</span>
 </footer>
 
+<div id="wallets" role="dialog" aria-modal="true" aria-labelledby="wallets-title" hidden>
+  <div class="sheet">
+    <h2 id="wallets-title">Choose a wallet</h2>
+    <p class="hint">These are the wallets installed in this browser.</p>
+    <div id="wallet-list"></div>
+    <button class="close" id="wallets-close">Cancel</button>
+  </div>
+</div>
+
 <div id="status" role="status" aria-live="polite">Not connected.</div>
 
 <script type="module">
@@ -229,7 +247,7 @@ const TOKEN_ABI = [
 ];
 const STATES = ["Unknown", "Open", "Funded", "Cancelled"];
 const $ = (id) => document.getElementById(id);
-const state = { provider: null, signer: null, account: null, eranos: null, token: null, tokenAddr: null, campaign: null, id: null, reader: null };
+const state = { provider: null, signer: null, account: null, eranos: null, token: null, tokenAddr: null, campaign: null, id: null, reader: null, eth: null };
 
 // Read-only access for visitors without a wallet: campaigns can be browsed before connecting.
 function reader() {
@@ -264,7 +282,7 @@ function friendly(e) {
 }
 
 async function ensureChain() {
-  const eth = window.ethereum;
+  const eth = state.eth;
   try { await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: CHAIN.hex }] }); }
   catch (e) {
     if (e?.code !== 4902 && !/Unrecognized chain/i.test(e?.message || "")) throw e;
@@ -273,15 +291,51 @@ async function ensureChain() {
   }
 }
 
-async function connect() {
-  if (!window.ethereum) return say("No wallet found. Install MetaMask (or any EIP-1193 wallet) and reload.", "err");
+// Installed wallets announce themselves (EIP-6963). With several, the visitor picks; with one, it is used directly.
+// Browsers that only expose window.ethereum still work as before.
+const wallets = new Map(); // uuid -> { info, provider }
+window.addEventListener("eip6963:announceProvider", (e) => { const d = e.detail; if (d?.info?.uuid && d.provider) wallets.set(d.info.uuid, d); });
+const askWallets = () => window.dispatchEvent(new window.Event("eip6963:requestProvider"));
+askWallets();
+
+function closeWallets() { $("wallets").hidden = true; $("connect").focus(); }
+function chooseWallet() {
+  const list = $("wallet-list"); list.textContent = "";
+  for (const { info, provider } of wallets.values()) {
+    const b = document.createElement("button"); b.className = "opt"; b.type = "button";
+    // Only inline images are shown; a wallet cannot make the page fetch a remote URL.
+    if (typeof info.icon === "string" && info.icon.startsWith("data:image/")) { const i = document.createElement("img"); i.alt = ""; i.src = info.icon; b.append(i); }
+    else { const ph = document.createElement("span"); ph.className = "ph"; b.append(ph); }
+    b.append(String(info.name || "Wallet").slice(0, 40));
+    b.onclick = () => { closeWallets(); connect(provider, info.name); };
+    list.append(b);
+  }
+  $("wallets").hidden = false; list.querySelector("button")?.focus();
+}
+
+function useProvider(provider) {
+  if (state.eth === provider) return;
+  state.eth = provider;
+  // Following the wallet: switching account or network re-connects, so one browser can play creator and backer.
+  provider.on?.("accountsChanged", () => { if (state.account && state.eth === provider) connect(provider); });
+  provider.on?.("chainChanged", () => { if (state.account && state.eth === provider) connect(provider); });
+}
+
+async function connect(provider, name) {
+  if (!provider) {
+    askWallets();
+    if (wallets.size > 1) return chooseWallet();
+    provider = wallets.size === 1 ? [...wallets.values()][0].provider : window.ethereum;
+  }
+  if (!provider) return say("No wallet found. Install MetaMask (or any EIP-1193 wallet) and reload.", "err");
+  useProvider(provider);
   const addr = $("eranos").value.trim();
   if (!ethers.isAddress(addr)) return say("Enter the deployed Eranos contract address first.", "err");
   try {
     say("Connecting…");
-    await window.ethereum.request({ method: "eth_requestAccounts" });
+    await state.eth.request({ method: "eth_requestAccounts" });
     await ensureChain();
-    state.provider = new ethers.BrowserProvider(window.ethereum);
+    state.provider = new ethers.BrowserProvider(state.eth);
     const net = await state.provider.getNetwork();
     if (net.chainId !== BigInt(CHAIN.id)) return say(`Wrong network (chain ${net.chainId}). Switch to ${CHAIN.name}.`, "err");
     state.signer = await state.provider.getSigner();
@@ -292,7 +346,7 @@ async function connect() {
     $("who").textContent = ` Connected: ${state.account.slice(0, 6)}…${state.account.slice(-4)}`;
     $("create").disabled = false;
     $("connect").textContent = "Switch wallet";
-    say("Connected to Aevum testnet.", "ok");
+    say(name ? `Connected to Aevum testnet with ${String(name).slice(0, 40)}.` : "Connected to Aevum testnet.", "ok");
     listCampaigns();
     if (state.id !== null) await load({ quiet: true });
   } catch (e) { say(friendly(e), "err"); }
@@ -722,12 +776,11 @@ fetch("./config.json").then((r) => (r.ok ? r.json() : null)).then((c) => { if (c
 fetch("../deployments/chain-44005.json").then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && !$("eranos").value) $("eranos").value = d.address; }).catch(() => {}).finally(() => { syncContractLink(); listCampaigns(); });
 
 // Following the wallet: switching account or network in MetaMask re-connects, so one browser can play creator and backer.
-if (window.ethereum?.on) {
-  window.ethereum.on("accountsChanged", () => { if (state.account) connect(); });
-  window.ethereum.on("chainChanged", () => { if (state.account) connect(); });
-}
+$("wallets-close").onclick = closeWallets;
+$("wallets").addEventListener("click", (e) => { if (e.target === $("wallets")) closeWallets(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("wallets").hidden) closeWallets(); });
 $("eranos").addEventListener("change", () => { syncContractLink(); listCampaigns(); });
-$("connect").onclick = connect; $("create").onclick = create; $("load").onclick = () => load();
+$("connect").onclick = () => connect(); $("create").onclick = create; $("load").onclick = () => load();
 $("pledge").onclick = pledge; $("settle").onclick = settle; $("cancel").onclick = cancel;
 </script>
 </body>
