@@ -10,6 +10,8 @@ Entry for Aevum Builder Challenge #1, **Crowdfunding** track, by [0xNexuz](https
 > and settled against the real tUSD8. Transaction links are in [docs/EVIDENCE.md](docs/EVIDENCE.md), which is generated from the chain.
 > Unaudited; testnet only.
 
+**Live demo:** https://eranos-snowy.vercel.app/ (needs a browser wallet on QDay Aevum Testnet to pledge; campaigns can be browsed without one)
+
 ## The problem
 
 Crowdfunding either takes your money up front and runs a refund process if the goal fails, or collects promises that are not binding.
@@ -52,9 +54,10 @@ The whole design leans on tUSD8's EIP-3009 support: per-pledge random nonces, `v
 | Real tUSD8 supports what Eranos needs | **Real, Aevum testnet** | `npm run preflight` passes (read-only; anyone can re-run it) |
 | Deployed on Aevum testnet | **Real, Aevum testnet** | Deploy tx [`0xc7f1d2dd…fe10da`](https://explorer-test.qday.info/tx/0xc7f1d2ddcd5bdcd980c2be82d7329fc4f0cfd63647536bd8640347d8c0fe10da), block 4666823, 1,208,342 gas |
 | Pledges settle with the real tUSD8 | **Real, Aevum testnet** | Funded campaigns with settle tx links and gas in [docs/EVIDENCE.md](docs/EVIDENCE.md) (`npm run evidence` regenerates it from chain logs). Backers in those runs held zero gas |
-| Behaviour not yet exercised on Aevum | **Local only** | Failure paths (goal not met, replay, withdrawal, smart-wallet pledges, hostile token) are proven in the local tests, not on the live chain |
+| Failure and exit paths on Aevum | **Real, Aevum testnet** | Campaign 4: a settle that fell short was refused before any transaction was sent, the backer withdrew the pledge on the real tUSD8 (`cancelAuthorization`), and the creator cancelled the campaign. Withdrawal and cancel transactions are in [docs/EVIDENCE.md](docs/EVIDENCE.md) |
+| Behaviour not exercised on Aevum | **Local only** | Replay and tamper attempts, smart-wallet (ERC-1271) pledges, settlement by a third party after the deadline, and the hostile-token cases are proven in the local tests, not on the live chain |
 | Aevum block gas limit | **Real** | 30,000,000 (read by preflight) |
-| Web UI works in a wallet | **Real, Aevum testnet** | Campaign 3 was created, pledged to and settled through the hosted page with MetaMask on 2 Dec 2026 (see EVIDENCE.md). The page logic is also covered by `npm run test:ui` (jsdom, local chain, stand-in wallet: 20 checks) |
+| Web UI works in a wallet | **Real, Aevum testnet** | Campaigns 3 and 4 were run through the hosted page with a browser wallet on 2 Dec 2026 (see EVIDENCE.md). The page logic is also covered by `npm run test:ui` (jsdom, local chain, stand-in wallets) |
 | Pledge board, demo and settle scripts | **Real, local** | Exercised by the end-to-end tests against the local chain |
 | Randomised testing | **Seeded JS model**, not Foundry fuzzing | 120 scenarios: 68 funded, 52 reverted, 324 pledges accepted, 479 skipped |
 
