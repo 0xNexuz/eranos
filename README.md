@@ -7,6 +7,7 @@ All-or-nothing crowdfunding on QDay Aevum, settled in tUSD8 with signed pledges.
 
 <p align="center">
 <a href="https://eranos-snowy.vercel.app/">Live demo</a> ·
+<a href="https://youtu.be/laQtMCc-j2Y">Demo video (2 min)</a> ·
 <a href="docs/EVIDENCE.md">On-chain evidence</a> ·
 <a href="THREAT_MODEL.md">Threat model</a> ·
 <a href="https://explorer-test.qday.info/address/0xA23288e855A70925C27De5616548BFe05f50FACa">Contract on the explorer</a>
@@ -21,6 +22,8 @@ Entry for Aevum Builder Challenge #1, **Crowdfunding** track, by [0xNexuz](https
 > [`0xA23288e855A70925C27De5616548BFe05f50FACa`](https://explorer-test.qday.info/address/0xA23288e855A70925C27De5616548BFe05f50FACa)
 > and settled against the real tUSD8. Every transaction link is in [docs/EVIDENCE.md](docs/EVIDENCE.md), which is generated from the chain.
 > Testnet only. Unaudited.
+
+**Demo video:** https://youtu.be/laQtMCc-j2Y (2 minutes 18 seconds). It is built from screen recordings of the live site: a campaign that reaches its goal and settles in one transaction, then a second one where the backer withdraws, a settle attempt is refused and the creator cancels. In those recordings one wallet plays both creator and backer.
 
 The live demo needs a browser wallet on QDay Aevum Testnet to pledge. Campaigns can be browsed without one.
 
