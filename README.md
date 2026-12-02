@@ -1,16 +1,28 @@
-# Eranos
+<p align="center"><img src="web/favicon.svg" width="96" alt="Eranos: a pot with a flame, in pixel art"></p>
 
-**Pledge now. Pay only if the goal is met.** All-or-nothing crowdfunding on QDay Aevum, settled in tUSD8 with signed EIP-3009 pledges.
+<h1 align="center">Eranos</h1>
 
-Entry for Aevum Builder Challenge #1, **Crowdfunding** track, by [0xNexuz](https://github.com/0xNexuz). Testnet only, unaudited.
+<p align="center"><b>Pledge now. Pay only if the goal is met.</b><br>
+All-or-nothing crowdfunding on QDay Aevum, settled in tUSD8 with signed pledges.</p>
+
+<p align="center">
+<a href="https://eranos-snowy.vercel.app/">Live demo</a> ·
+<a href="docs/EVIDENCE.md">On-chain evidence</a> ·
+<a href="THREAT_MODEL.md">Threat model</a> ·
+<a href="https://explorer-test.qday.info/address/0xA23288e855A70925C27De5616548BFe05f50FACa">Contract on the explorer</a>
+</p>
+
+<p align="center"><a href="https://eranos-snowy.vercel.app/"><img src="docs/img/home.png" alt="The Eranos home page: the headline 'Pledge now, pay only if the goal is met' beside a pixel-art pot on a grid" width="100%"></a></p>
+
+Entry for Aevum Builder Challenge #1, **Crowdfunding** track, by [0xNexuz](https://github.com/0xNexuz).
 *Eranos (ἔρανος) is the ancient Greek word for a communal fund that members each contribute to.*
 
 > **Status:** deployed on Aevum testnet (chain 44005) at
 > [`0xA23288e855A70925C27De5616548BFe05f50FACa`](https://explorer-test.qday.info/address/0xA23288e855A70925C27De5616548BFe05f50FACa)
-> and settled against the real tUSD8. Transaction links are in [docs/EVIDENCE.md](docs/EVIDENCE.md), which is generated from the chain.
-> Unaudited; testnet only.
+> and settled against the real tUSD8. Every transaction link is in [docs/EVIDENCE.md](docs/EVIDENCE.md), which is generated from the chain.
+> Testnet only. Unaudited.
 
-**Live demo:** https://eranos-snowy.vercel.app/ (needs a browser wallet on QDay Aevum Testnet to pledge; campaigns can be browsed without one)
+The live demo needs a browser wallet on QDay Aevum Testnet to pledge. Campaigns can be browsed without one.
 
 ## The problem
 
@@ -19,18 +31,28 @@ Both put the risk on backers: locked funds, a creator who can vanish, or an escr
 
 ## How it works
 
-```
-  backer                         pledge board (optional)            Eranos contract           tUSD8
-    | sign ReceiveWithAuthorization  |                                    |                      |
-    |  to = Eranos, value, nonce     |                                    |                      |
-    |  (nonce commits to campaign)   |                                    |                      |
-    |------------------------------->| verifies signature, stores         |                      |
-    |   no gas, no transfer          |                                    |                      |
-    |                                |        settle(campaign, pledges)   |                      |
-    |                                |----------------------------------->| for each pledge:     |
-    |                                |                                    | receiveWithAuth ---->| moves backer -> Eranos
-    |                                |                                    | goal met? yes: pay creator, same tx
-    |                                |                                    |          no:  REVERT, nothing moved
+```mermaid
+sequenceDiagram
+    autonumber
+    actor B as Backer
+    participant P as Pledge board
+    actor C as Creator
+    participant E as Eranos contract
+    participant T as tUSD8 token
+    B->>P: Signed pledge (no gas, no transfer)
+    Note over B,P: The signature can only pay Eranos, and only for this campaign
+    P-->>P: Check signature, campaign is open, balance covers it
+    C->>P: Fetch the pledges
+    C->>E: settle(campaign, pledges)
+    loop each pledge
+        E->>T: receiveWithAuthorization
+        T-->>E: tUSD8 from the backer, or skipped if invalid
+    end
+    alt pledges reach the goal
+        E->>C: Pay the total in the same transaction
+    else short of the goal
+        E--xC: Revert. Nothing has moved.
+    end
 ```
 
 * A backer signs once, off-chain. **No deposit, no gas.** Signing moves nothing.
@@ -39,6 +61,14 @@ Both put the risk on backers: locked funds, a creator who can vanish, or an escr
 * Before the deadline only the creator may settle (so nobody can front-run with a minimal subset). After it, anyone may, for 3 days. Proceeds always go to the creator.
 * A backer can withdraw before settlement by signing `CancelAuthorization` on the token.
 * Smart-wallet pledges (ERC-1271, for example a post-quantum account) use the token's `bytes signature` overload.
+
+## The interface
+
+<p align="center"><img src="docs/img/artwork-states.png" alt="Three states of the artwork: the pot asleep, a flame partly risen with two backers, and a full flame with four backers" width="100%"></p>
+
+The scene beside the page is a gauge, not decoration. It reads the open campaign: the flame's height is the share of the goal that has been signed, one figure stands beside the pot for each pledge (up to four), and the flame only reaches the top once the campaign has settled on-chain. The three pictures above were rendered from the page with the state set by hand; on the site the same drawing is driven by campaign data.
+
+Any wallet installed in the browser can connect; with more than one, the page asks which to use.
 
 ## Why it needs Aevum's stablecoin
 
@@ -129,7 +159,7 @@ A pledge is recorded only if all of these hold: the signature matches `from`, th
 
 ## Rules compliance
 
-* All code in this repository was written on 2026-11-30, inside the build period (16 Nov to 11 Dec). Nothing is carried over from an earlier project.
+* All code in this repository was written between 30 Nov and 2 Dec 2026, inside the build period (16 Nov to 11 Dec). Nothing is carried over from an earlier project.
 * Settlement targets Aevum testnet (chain 44005) and tUSD8 only; the local chain is used for tests.
 * MIT licence. Dependencies are listed in [NOTICE](NOTICE).
 
@@ -146,4 +176,6 @@ web/vendor/               pinned copy of ethers 6.17.0, so the signing page load
 scripts/                  compile, preflight, deploy, demo, settle, evidence, mutation-check
 test/                     unit + property tests, end-to-end rehearsal, UI flow
 web/index.html            single-file UI
+docs/EVIDENCE.md          on-chain evidence, generated by `npm run evidence`
+docs/img/                 pictures used in this README
 ```
