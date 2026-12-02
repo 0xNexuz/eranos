@@ -1,0 +1,27 @@
+{
+  "contract": "0xA23288e855A70925C27De5616548BFe05f50FACa",
+  "chainId": 44005,
+  "block": 4674040,
+  "campaigns": {
+    "1": {
+      "create": "0x33e0d6c8d35316eae1224020cf6ebc000e6e559df15d19207cc39f49246ecc91",
+      "settle": "0xdf565b83ad0eccd84d2e71cf516b0560ec7e5437e868ee177a8003f81e346079",
+      "cancel": null
+    },
+    "2": {
+      "create": "0xeaea909cdb62ac7cf8036e946f1d0d32d4890ccd5330f15c3cdc4e2f5037c49b",
+      "settle": "0x20c470be51885c52dead095a24c73aa0d9eb35e06c919280c127858da7f2eaaa",
+      "cancel": null
+    },
+    "3": {
+      "create": "0x00efc24325411935f777dee28c0774f273c09c3c99b0d6cc8e4aca63f2874426",
+      "settle": "0x65966660a28791bc0c9e68b1ee3eaabb45cd15a5445864ad5dae36142ec9df0e",
+      "cancel": null
+    },
+    "4": {
+      "create": "0xe751cecc42495430ff827bb35f3fb64662ac9edd4cf297eb5af540fce02c1c21",
+      "settle": null,
+      "cancel": "0x2c85b85fb526114a2b81abbe335dae39aa9d05506ece10fdf479e48b6eb7feab"
+    }
+  }
+}
