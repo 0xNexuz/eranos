@@ -6,7 +6,7 @@
     "compile": "node scripts/compile.mjs",
     "test": "mocha test/eranos.test.mjs --timeout 300000 --exit",
     "test:e2e": "mocha test/e2e.test.mjs --timeout 120000 --exit",
-    "test:all": "npm test && npm run test:e2e",
+    "test:all": "npm test && npm run test:e2e && npm run test:ui",
     "mutation": "node scripts/mutation-check.mjs",
     "preflight": "node scripts/preflight.mjs",
     "deploy": "node scripts/deploy.mjs",
@@ -14,7 +14,8 @@
     "demo": "node scripts/demo.mjs",
     "settle": "node scripts/settle.mjs",
     "evidence": "node scripts/evidence.mjs",
-    "web": "python3 -m http.server 8080"
+    "web": "python3 -m http.server 8080",
+    "test:ui": "node test/ui-flow.mjs"
   },
   "keywords": [],
   "author": "0xNexuz",
@@ -27,6 +28,7 @@
     "chai": "^4.5.0",
     "hardhat": "2.22",
     "mocha": "^10.8.2",
-    "solc": "^0.8.23"
+    "solc": "^0.8.23",
+    "jsdom": "^25.0.0"
   }
 }

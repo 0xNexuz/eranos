@@ -42,6 +42,6 @@ Each safety check was removed one at a time and the suite failed every time (`np
 * **Aevum itself.** Gas limits, RPC behaviour (reported to hide revert data and cap `eth_getLogs`), reorgs, and operator keys are out of scope. Only the pledge signature scheme is under our control.
 * **Creator trust.** On success the creator receives everything at once. There are no milestones, disputes or clawbacks.
 * **Availability.** If no one holds the pledge signatures, no one can settle. The board is a convenience; signatures should also be exported.
-* **Front-end.** `web/index.html` has not been run in a browser or wallet. It renders on-chain and board data with `textContent` only (no `innerHTML`), but that is a code-review claim, not a test.
+* **Front-end.** `web/index.html` has been used once end to end with MetaMask on the hosted site, and its logic is covered by a jsdom flow test with a stand-in wallet. It has not been tested across wallets, browsers or phones. It renders on-chain and board data with `textContent` only (no `innerHTML`); that is a code-review claim, not a test.
 * **Gas at scale.** Settlement is one transaction capped at 100 pledges; the real cost is unmeasured.
 * **Audit.** None. A random-scenario test is a seeded JavaScript model, not formal verification or Foundry fuzzing.

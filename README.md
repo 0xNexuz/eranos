@@ -54,7 +54,7 @@ The whole design leans on tUSD8's EIP-3009 support: per-pledge random nonces, `v
 | Pledges settle with the real tUSD8 | **Real, Aevum testnet** | Funded campaigns with settle tx links and gas in [docs/EVIDENCE.md](docs/EVIDENCE.md) (`npm run evidence` regenerates it from chain logs). Backers in those runs held zero gas |
 | Behaviour not yet exercised on Aevum | **Local only** | Failure paths (goal not met, replay, withdrawal, smart-wallet pledges, hostile token) are proven in the local tests, not on the live chain |
 | Aevum block gas limit | **Real** | 30,000,000 (read by preflight) |
-| Web UI works in a wallet | **UNTESTED** | Syntax-checked only; never run in a browser |
+| Web UI works in a wallet | **Real, Aevum testnet** | Campaign 3 was created, pledged to and settled through the hosted page with MetaMask on 2 Dec 2026 (see EVIDENCE.md). The page logic is also covered by `npm run test:ui` (jsdom, local chain, stand-in wallet: 20 checks) |
 | Pledge board, demo and settle scripts | **Real, local** | Exercised by the end-to-end tests against the local chain |
 | Randomised testing | **Seeded JS model**, not Foundry fuzzing | 120 scenarios: 68 funded, 52 reverted, 324 pledges accepted, 479 skipped |
 
@@ -62,7 +62,7 @@ The whole design leans on tUSD8's EIP-3009 support: per-pledge random nonces, `v
 
 ```bash
 npm install
-npm run test:all          # 31 + 13 tests, local, no network needed
+npm run test:all          # 31 unit + 13 end-to-end tests + the UI flow, local, no network needed
 npm run mutation          # prove the tests catch broken safety checks
 
 # Against the real chain (testnet key only, never a real key):
@@ -115,6 +115,6 @@ sdk/pledge.mjs            signing + nonce logic shared by tests, board, scripts 
 server/board.mjs          pledge board (verifies and stores signed pledges)
 api/board.mjs             the same board as a Vercel serverless function (Redis storage)
 scripts/                  compile, preflight, deploy, demo, settle, evidence, mutation-check
-test/                     unit + property tests, end-to-end rehearsal
-web/index.html            single-file UI (untested in a browser)
+test/                     unit + property tests, end-to-end rehearsal, UI flow
+web/index.html            single-file UI
 ```

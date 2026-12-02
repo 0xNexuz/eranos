@@ -6,3 +6,4 @@ pledges.json
 *.log
 dist/
 .vercel/
+.ui-under-test.mjs
