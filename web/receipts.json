@@ -1,7 +1,7 @@
 {
   "contract": "0xA23288e855A70925C27De5616548BFe05f50FACa",
   "chainId": 44005,
-  "block": 4674284,
+  "block": 4682469,
   "campaigns": {
     "1": {
       "create": "0x33e0d6c8d35316eae1224020cf6ebc000e6e559df15d19207cc39f49246ecc91",
@@ -22,6 +22,11 @@
       "create": "0xe751cecc42495430ff827bb35f3fb64662ac9edd4cf297eb5af540fce02c1c21",
       "settle": null,
       "cancel": "0x2c85b85fb526114a2b81abbe335dae39aa9d05506ece10fdf479e48b6eb7feab"
+    },
+    "5": {
+      "create": "0xfd770f9fdf4f168c034314c48f9bd4de5fa9dc9c17e82884ba77b689104771ab",
+      "settle": null,
+      "cancel": "0x4d1b748d92f4433ec46ae34ec3e1bab1e5abb34f5c46177756536e8c21739313"
     }
   }
 }
