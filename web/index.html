@@ -4,107 +4,195 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Eranos · pledge now, pay only if the goal is met</title>
+<meta name="description" content="All-or-nothing crowdfunding on QDay Aevum. Backers sign a pledge; money moves in one transaction only if the goal is met.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,300..800&display=swap" rel="stylesheet">
 <script type="importmap">{"imports":{"ethers":"https://esm.sh/ethers@6.13.4"}}</script>
 <style>
-  :root { --bg:#14120f; --panel:#1d1a16; --line:#332e27; --ink:#efe9de; --mute:#a39a8a; --accent:#e0a526; --ok:#7fb069; --bad:#e26d5c; }
+  :root {
+    --paper:#f0ead6; --sheet:#fbf8ee; --ink:#14110d; --soft:#6a6254; --rule:rgba(20,17,13,.16);
+    --ember:#ffab2e; --flame:#ff7a1f; --blaze:#f4511e; --coal:#b32a1f; --pot:#4a5cf0;
+    --ease: cubic-bezier(.2,.8,.2,1);
+  }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
-  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: -0.01em; }
-  h2 { font-size: 18px; margin: 0 0 12px; }
-  p.lead { color: var(--mute); margin: 0 0 24px; max-width: 56ch; }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin-bottom: 16px; }
-  label { display:block; font-size: 13px; color: var(--mute); margin: 12px 0 4px; }
-  input, textarea { width:100%; background: var(--bg); color: var(--ink); border:1px solid var(--line); border-radius:6px; padding:10px 12px; font: inherit; }
-  input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  button { background: var(--accent); color:#1a1405; border:0; border-radius:6px; padding:10px 16px; font: inherit; font-weight:600; cursor:pointer; margin-top:14px; }
-  button.secondary { background: transparent; color: var(--ink); border:1px solid var(--line); }
-  button:disabled { opacity:.5; cursor:not-allowed; }
-  .row { display:flex; gap:12px; flex-wrap:wrap; } .row > * { flex:1 1 160px; }
-  .bar { height:10px; background: var(--bg); border:1px solid var(--line); border-radius:99px; overflow:hidden; margin:10px 0 6px; }
-  .bar > div { height:100%; background: var(--accent); width:0; transition: width .3s; }
-  .chip { display:inline-block; font-size:12px; padding:2px 8px; border:1px solid var(--line); border-radius:99px; color:var(--mute); margin-right:6px; }
-  .chip.ok { color:var(--ok); border-color:var(--ok); } .chip.bad { color:var(--bad); border-color:var(--bad); }
-  #status { position: sticky; top: 0; z-index: 2; margin: 0 -20px 16px; padding: 10px 20px; background: var(--bg); border-bottom: 1px solid var(--line); min-height: 44px; color: var(--mute); }
-  #status.err { color: var(--bad); } #status.ok { color: var(--ok); }
-  .mute { color: var(--mute); font-size: 14px; } code { font-family: ui-monospace,Menlo,Consolas,monospace; font-size: 13px; word-break: break-all; }
-  a { color: var(--accent); }
-  .how { display:grid; grid-template-columns: repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:16px; }
-  .how div { border-left: 2px solid var(--line); padding-left: 12px; color: var(--mute); font-size: 14px; } .how b { color: var(--ink); display:block; }
-  .item { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--line); }
-  .item:first-child { border-top:0; } .item button { margin-top:0; white-space:nowrap; }
-  .item .t { color: var(--ink); overflow-wrap:anywhere; }
+  html { scroll-behavior: smooth; }
+  body { margin:0; background:var(--paper); color:var(--ink); font: 400 17px/1.5 "Bricolage Grotesque", ui-sans-serif, system-ui, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: inherit; text-underline-offset: 3px; }
+  [hidden] { display: none !important; }
+
+  /* Corner labels, top and bottom */
+  .rail { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px clamp(16px,3vw,36px); font-size:12px; letter-spacing:.09em; text-transform:uppercase; }
+  .rail a { text-decoration:none; } .rail a:hover { text-decoration:underline; }
+  .rail .mid { color:var(--soft); } .rail nav { display:flex; align-items:center; gap:22px; }
+  .rail .brand { font-weight:800; letter-spacing:.14em; }
+  @media (max-width: 720px) { .rail .mid, .rail nav a { display:none; } }
+
+  .page { display:grid; grid-template-columns: minmax(0,1fr) minmax(320px, 40vw); gap: clamp(20px,4vw,64px); padding: 0 clamp(16px,3vw,36px) 120px; max-width: 1480px; margin: 0 auto; }
+  .col { min-width:0; max-width: 680px; }
+  .stage { position: sticky; top: 16px; height: calc(100vh - 108px); min-height: 480px; display:flex; flex-direction:column; }
+  .stage canvas { flex:1; width:100%; min-height:0; display:block; background:var(--sheet); border-radius: 22px; }
+  .stage figcaption { padding: 12px 4px 0; font-size:14px; color:var(--soft); display:flex; justify-content:space-between; gap:12px; }
+  .stage figcaption b { color:var(--ink); font-weight:600; }
+  figure { margin:0; }
+  @media (max-width: 900px) {
+    .page { grid-template-columns: 1fr; }
+    .stage { position: relative; top:0; order:-1; height: 62vh; min-height: 380px; }
+  }
+
+  h1 { font-size: clamp(42px, 6.2vw, 88px); line-height: .96; letter-spacing: -.035em; margin: clamp(28px,6vh,72px) 0 24px; font-weight: 300; }
+  h1 span { display:block; overflow:hidden; padding-bottom:.08em; } h1 span i { display:block; font-style:normal; }
+  h1 .heavy { font-weight: 800; }
+  .lead { font-size: 19px; color: var(--soft); max-width: 46ch; margin: 0 0 36px; }
+  .steps { list-style:none; margin: 0 0 56px; padding:0; border-top:1px solid var(--rule); }
+  .steps li { display:grid; grid-template-columns: 9ch 1fr; gap:16px; padding:14px 0; border-bottom:1px solid var(--rule); }
+  .steps b { font-weight:700; } .steps span { color:var(--soft); }
+
+  h2 { font-size: 30px; line-height:1.1; letter-spacing:-.02em; font-weight:700; margin: 0 0 18px; }
+  h3 { font-size: 19px; font-weight:700; margin: 32px 0 6px; }
+  .block { padding: 40px 0 8px; border-top: 1px solid var(--ink); margin-top: 40px; }
+  .hint { color: var(--soft); font-size: 15px; margin: 10px 0 0; }
+
+  label { display:block; font-size: 14px; color: var(--soft); margin: 16px 0 6px; }
+  input, textarea { width:100%; background: var(--sheet); color: var(--ink); border:1px solid var(--rule); border-radius:14px; padding:13px 16px; font: inherit; transition: border-color .2s, box-shadow .2s; }
+  input:hover, textarea:hover { border-color: rgba(20,17,13,.4); }
+  input:focus, textarea:focus { outline: none; border-color: var(--pot); box-shadow: 0 0 0 3px rgba(74,92,240,.22); }
+  .pair { display:flex; gap:14px; flex-wrap:wrap; } .pair > * { flex:1 1 180px; } .pair > .snug { flex:0 0 auto; align-self:end; }
+
+  button { font: inherit; font-weight:600; cursor:pointer; border-radius:999px; padding:13px 26px; border:1px solid var(--ink); background:var(--ink); color:var(--paper); margin-top:18px; transition: transform .18s var(--ease), background .2s, color .2s, opacity .2s; }
+  button:hover:not(:disabled) { transform: translateY(-2px); }
+  button:active:not(:disabled) { transform: translateY(0) scale(.97); }
+  button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid var(--pot); outline-offset: 3px; }
+  button.secondary { background: transparent; color: var(--ink); }
+  button.secondary:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+  button:disabled { opacity:.32; cursor:not-allowed; }
+  .rail button { margin:0; padding:9px 18px; font-size:13px; letter-spacing:.04em; text-transform:none; }
+  #who { font-size:13px; letter-spacing:.02em; text-transform:none; color:var(--soft); }
+
+  /* Campaign rows */
+  .item { display:flex; justify-content:space-between; align-items:center; gap:14px; padding:14px 14px 14px 20px; background:var(--sheet); border:1px solid var(--rule); border-radius:18px; margin-bottom:10px; animation: rowin .5s var(--ease) both; }
+  .item:nth-child(2){animation-delay:.05s}.item:nth-child(3){animation-delay:.1s}.item:nth-child(4){animation-delay:.15s}.item:nth-child(n+5){animation-delay:.2s}
+  .item .t { font-weight:600; overflow-wrap:anywhere; } .item button { margin:0; padding:9px 20px; }
+  .chip { display:inline-block; font-size:13px; padding:2px 10px; border:1px solid var(--rule); border-radius:999px; color:var(--soft); margin-right:8px; }
+  .chip.ok { color:#fff; background:var(--blaze); border-color:var(--blaze); } .chip.bad { color:var(--coal); border-color:var(--coal); }
+  #list, .mute { color: var(--soft); font-size: 15px; } #mine .mute { margin-top:12px; } #mine button { margin: 0 0 0 8px; padding:8px 16px; font-size:14px; }
+
+  /* Progress: one lit cell per step, like the grid on the right */
+  .bar { height:16px; background: var(--sheet); border:1px solid var(--rule); border-radius:5px; overflow:hidden; margin:16px 0 8px; }
+  .bar > div { height:100%; width:0; transition: width .9s var(--ease); background: repeating-linear-gradient(90deg, var(--flame) 0 10px, var(--blaze) 10px 12px); }
+  #campaign:not([hidden]) { animation: rise .5s var(--ease) both; }
+  #c-title { margin-top: 28px; } #c-receipt { margin-top: 8px; } #c-receipt a { color: var(--coal); font-weight:600; }
+
+  details { margin-top: 40px; border-top:1px solid var(--rule); padding-top:16px; color:var(--soft); }
+  summary { cursor:pointer; font-size:15px; }
+
+  /* One message at a time, always in the same place */
+  #status { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 5; max-width: min(92vw, 640px); background: var(--ink); color: var(--paper); border-radius: 18px; padding: 12px 20px; font-size: 15px; box-shadow: 0 10px 30px rgba(20,17,13,.22); }
+  #status.err { background: var(--coal); } #status.ok::before { content:""; display:inline-block; width:9px; height:9px; margin-right:10px; background: var(--ember); }
+  #status a { color: var(--ember); font-weight:600; }
+  #status.bump { animation: bump .45s var(--ease); }
+
+  @keyframes rise { from { opacity:0; transform: translateY(14px); } to { opacity:1; transform:none; } }
+  @keyframes rowin { from { opacity:0; transform: translateX(-10px); } to { opacity:1; transform:none; } }
+  @keyframes bump { from { transform: translateX(-50%) translateY(10px); opacity:.2; } to { transform: translateX(-50%); opacity:1; } }
+  @keyframes lift { from { transform: translateY(105%); } to { transform:none; } }
+  @keyframes fade { from { opacity:0; } to { opacity:1; } }
+  /* The one staged moment: the headline lifts in, then the scene and the rest arrive */
+  h1 span i { animation: lift .9s var(--ease) both; } h1 span:nth-child(2) i { animation-delay: .09s; }
+  .lead, .steps { animation: fade .8s .35s both; } .stage { animation: fade 1s .15s both; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; } html { scroll-behavior:auto; }
+  }
 </style>
 </head>
 <body>
-<main>
-  <h1>Eranos</h1>
-  <p class="lead">Back a campaign by signing a pledge. No money moves when you sign. It moves in one transaction only if the goal is met; otherwise it never moves. Testnet only, unaudited.</p>
-
-  <div id="status" role="status" aria-live="polite">Not connected.</div>
-
-  <div class="how">
-    <div><b>1. Sign</b>You sign a pledge off-chain. No gas, no deposit.</div>
-    <div><b>2. Settle</b>When pledges add up to the goal, one transaction pulls them and pays the creator.</div>
-    <div><b>3. Or nothing</b>If the goal is missed the transaction reverts. You never paid, so there is nothing to refund.</div>
-  </div>
-
-  <section>
-    <h2>Connection</h2>
-    <div class="row">
-      <div><label for="eranos">Eranos contract</label><input id="eranos" spellcheck="false" placeholder="0x…"></div>
-      <div><label for="board">Pledge board URL</label><input id="board" spellcheck="false" placeholder="http://127.0.0.1:8787"></div>
-    </div>
+<header class="rail">
+  <span class="brand">Eranos</span>
+  <span class="mid">QDay Aevum testnet, paid in tUSD8</span>
+  <nav>
+    <a id="nav-contract" href="https://explorer-test.qday.info" target="_blank" rel="noopener">Contract</a>
+    <a href="https://github.com/0xNexuz/eranos" target="_blank" rel="noopener">Source</a>
+    <span id="who"></span>
     <button id="connect">Connect wallet</button>
-    <span class="mute" id="who"></span>
-  </section>
+  </nav>
+</header>
 
-  <section>
-    <h2>Create a campaign</h2>
-    <label for="title">Title</label><input id="title" maxlength="80" placeholder="e.g. Community borehole, Ward 4">
-    <label for="desc">What the money is for</label><textarea id="desc" rows="2" maxlength="300"></textarea>
-    <div class="row">
-      <div><label for="goal">Goal (tUSD8)</label><input id="goal" inputmode="decimal" placeholder="100"></div>
-      <div><label for="days">Pledging open for (days)</label><input id="days" inputmode="numeric" value="7"></div>
-    </div>
-    <button id="create" disabled>Create campaign</button>
-    <p class="mute">Needs a little tQDAY for gas. Backers need none.</p>
-  </section>
+<div class="page">
+  <main class="col">
+    <h1><span><i>Pledge now,</i></span><span class="heavy"><i>pay only if the goal is met.</i></span></h1>
+    <p class="lead">Back a campaign by signing a pledge. Signing moves no money. When the pledges add up to the goal, one transaction collects them all and pays the creator. If they never add up, nothing ever leaves your wallet.</p>
+    <ul class="steps">
+      <li><b>Sign</b><span>A backer signs a pledge. No gas, no deposit.</span></li>
+      <li><b>Settle</b><span>One transaction pulls every pledge and pays the creator.</span></li>
+      <li><b>Or nothing</b><span>Short of the goal, that transaction fails and no one has paid.</span></li>
+    </ul>
 
-  <section>
-    <h2>Campaigns on this contract</h2>
-    <div id="list" class="mute">Loading…</div>
-  </section>
-
-  <section>
-    <h2>Campaign</h2>
-    <div class="row">
-      <div><label for="cid">Campaign ID</label><input id="cid" inputmode="numeric" placeholder="1"></div>
-      <div style="flex:0 0 auto;align-self:end"><button id="load" class="secondary">Load</button></div>
-    </div>
-    <div id="campaign" hidden>
-      <h2 id="c-title" style="margin-top:20px"></h2>
-      <p class="mute" id="c-desc"></p>
-      <div><span class="chip" id="c-state"></span><span class="chip" id="c-time"></span></div>
-      <div class="bar" aria-hidden="true"><div id="c-bar"></div></div>
-      <div id="c-nums" class="mute"></div>
-      <div id="c-receipt" class="mute"></div>
-
-      <h2 style="margin-top:24px">Pledge</h2>
-      <div class="row">
-        <div><label for="amount">Amount (tUSD8)</label><input id="amount" inputmode="decimal" placeholder="10"></div>
-        <div style="flex:0 0 auto;align-self:end"><button id="pledge">Sign pledge</button></div>
+    <section>
+      <h2>Campaigns</h2>
+      <div id="list">Loading…</div>
+      <div class="pair">
+        <div><label for="cid">Open a campaign by number</label><input id="cid" inputmode="numeric" placeholder="1"></div>
+        <div class="snug"><button id="load" class="secondary">Load</button></div>
       </div>
-      <p class="mute" id="p-note">Signing does not move money. You can withdraw until the campaign settles.</p>
-      <div id="mine"></div>
 
-      <h2 style="margin-top:24px">Settle (creator)</h2>
-      <p class="mute">Before the deadline only the creator may settle. After it, anyone can, for three days. Proceeds always go to the creator.</p>
-      <button id="settle" class="secondary">Settle campaign</button>
-      <button id="cancel" class="secondary">Cancel campaign</button>
-    </div>
-  </section>
-</main>
+      <div id="campaign" hidden>
+        <h2 id="c-title"></h2>
+        <p class="mute" id="c-desc"></p>
+        <div><span class="chip" id="c-state"></span><span class="chip" id="c-time"></span></div>
+        <div class="bar" aria-hidden="true"><div id="c-bar"></div></div>
+        <div id="c-nums" class="mute"></div>
+        <div id="c-receipt" class="mute"></div>
+
+        <h3>Pledge</h3>
+        <div class="pair">
+          <div><label for="amount">Amount in tUSD8</label><input id="amount" inputmode="decimal" placeholder="10"></div>
+          <div class="snug"><button id="pledge">Sign pledge</button></div>
+        </div>
+        <p class="hint" id="p-note">Signing does not move money. You can withdraw until the campaign settles.</p>
+        <div id="mine"></div>
+
+        <h3>Settle</h3>
+        <p class="hint">Before the deadline only the creator can settle. After it, anyone can, for three days. The money always goes to the creator.</p>
+        <button id="settle" class="secondary">Settle campaign</button>
+        <button id="cancel" class="secondary">Cancel campaign</button>
+      </div>
+    </section>
+
+    <section class="block">
+      <h2>Start a campaign</h2>
+      <label for="title">Title</label><input id="title" maxlength="80" placeholder="Community borehole, Ward 4">
+      <label for="desc">What the money is for</label><textarea id="desc" rows="2" maxlength="300"></textarea>
+      <div class="pair">
+        <div><label for="goal">Goal in tUSD8</label><input id="goal" inputmode="decimal" placeholder="100"></div>
+        <div><label for="days">Days open for pledges</label><input id="days" inputmode="numeric" value="7"></div>
+      </div>
+      <button id="create" disabled>Create campaign</button>
+      <p class="hint">Creating costs a little tQDAY for gas. Backers need none.</p>
+    </section>
+
+    <details>
+      <summary>Contract and pledge board addresses</summary>
+      <div class="pair">
+        <div><label for="eranos">Eranos contract</label><input id="eranos" spellcheck="false" placeholder="0x…"></div>
+        <div><label for="board">Pledge board URL</label><input id="board" spellcheck="false" placeholder="http://127.0.0.1:8787"></div>
+      </div>
+      <p class="hint">The board only stores signed pledges. It holds no keys and no funds.</p>
+    </details>
+  </main>
+
+  <figure class="stage">
+    <canvas id="art" role="img" aria-label="A pot on a grid. Its flame grows as pledges are signed and roars when the goal is met."></canvas>
+    <figcaption><b id="art-title">The common pot</b><span id="art-cap">Open a campaign to light it</span></figcaption>
+  </figure>
+</div>
+
+<footer class="rail">
+  <span>Testnet only</span>
+  <span class="mid">Unaudited</span>
+  <span>Aevum Builder Challenge 2026</span>
+</footer>
+
+<div id="status" role="status" aria-live="polite">Not connected.</div>
 
 <script type="module">
 import { ethers } from "ethers";
@@ -144,7 +232,8 @@ function reader() {
   return state.reader;
 }
 
-const say = (msg, kind = "") => { const s = $("status"); s.textContent = msg; s.className = kind; };
+const bump = (el) => { el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }; // replay the entrance on each new message
+const say = (msg, kind = "") => { const s = $("status"); s.textContent = msg; s.className = kind; bump(s); };
 const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage can be unavailable; pledges stay on the board */ } };
 const explorerTx = (h) => `${CHAIN.explorer}/tx/${h}`;
@@ -191,7 +280,7 @@ async function connect() {
     state.token = new ethers.Contract(state.tokenAddr, TOKEN_ABI, state.signer);
     $("who").textContent = ` Connected: ${state.account.slice(0, 6)}…${state.account.slice(-4)}`;
     $("create").disabled = false;
-    $("connect").textContent = "Reconnect";
+    $("connect").textContent = "Switch wallet";
     say("Connected to Aevum testnet.", "ok");
     listCampaigns();
     if (state.id !== null) await load({ quiet: true });
@@ -253,6 +342,7 @@ async function load({ quiet = false } = {}) {
     timeChip.textContent = now < exp ? `${Math.ceil((exp - now) / 3600)} h left to pledge` : "pledging closed";
     let signed = 0n, count = 0;
     if (status === 1) { try { const s = await boardGet(`/campaigns/${id}/summary`); signed = BigInt(s.totalSignedUnits); count = s.pledges; } catch (e) { say(`Could not read the pledge board: ${e.message}`, "err"); } }
+    else if (status === 2) { try { count = (await boardGet(`/campaigns/${id}/summary`)).pledges; } catch { /* only used to draw the backers */ } }
     const shown = status === 2 ? c.raised : signed;
     const pct = c.goal === 0n ? 0 : Math.min(100, Number((shown * 100n) / c.goal));
     $("c-bar").style.width = pct + "%";
@@ -268,6 +358,10 @@ async function load({ quiet = false } = {}) {
     $("p-note").textContent = !connected ? "Connect a wallet to pledge."
       : open ? "Signing does not move money. You can withdraw until the campaign settles."
       : "This campaign is closed to new pledges.";
+    // The scene on the right mirrors this campaign: flame height is signed/goal, one figure per pledge (up to four).
+    art.set({ status, progress: c.goal === 0n ? 0 : Number((shown * 1000n) / c.goal) / 1000, pledges: Number(count) });
+    $("art-title").textContent = `#${id} ${meta.title || "Campaign"}`;
+    $("art-cap").textContent = status === 2 ? `Funded, ${fromUnits(c.raised)} tUSD8 paid out` : status === 3 ? "Cancelled" : `${fromUnits(signed)} of ${fromUnits(c.goal)} tUSD8 signed`;
     renderReceipt(status);
     renderMine(open);
     if (!quiet) say(`Loaded campaign ${id}.`, "ok");
@@ -293,6 +387,7 @@ async function pledge() {
     const key = `eranos:${state.id}:${state.account}`;
     lsSet(key, [...(lsGet(key) || []), { nonce, value: value.toString() }]);
     await load({ quiet: true });
+    art.pledge();
     say(`Pledge of ${amtText} tUSD8 signed and recorded. No money has moved.`, "ok");
   } catch (e) { say(friendly(e), "err"); }
 }
@@ -389,7 +484,8 @@ async function settle() {
     lsSet(`eranos:tx:${$("eranos").value.trim().toLowerCase()}:${state.id}`, rc.hash);
     await load({ quiet: true });
     listCampaigns();
-    const el = $("status"); el.className = "ok"; el.textContent = "Funded: every pledge was pulled and the creator was paid in one transaction. ";
+    art.burst();
+    const el = $("status"); el.className = "ok"; el.textContent = "Funded: every pledge was pulled and the creator was paid in one transaction. "; bump(el);
     const a = document.createElement("a"); a.href = explorerTx(rc.hash); a.target = "_blank"; a.rel = "noopener"; a.textContent = "View transaction";
     el.append(a);
   } catch (e) {
@@ -404,20 +500,194 @@ async function cancel() {
   catch (e) { say(friendly(e), "err"); }
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// Artwork: "the common pot". A pixel-grid scene that is a live gauge of the open campaign.
+// Backers stand beside the pot, each tied to it by a thread; the flame only grows as pledges are
+// signed, and it only roars when the goal is met. Original characters; no assets, canvas only.
+// ---------------------------------------------------------------------------------------------
+const art = (() => {
+  const canvas = $("art");
+  const noop = { set() {}, pledge() {}, burst() {} };
+  const ctx = canvas?.getContext?.("2d");
+  if (!ctx || typeof requestAnimationFrame !== "function") return noop;
+  const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const COLS = 40, FIRE = ["#c9391f", "#f4511e", "#ff7a1f", "#ffab2e"];
+  const INK = "#14110d", BLUE = "#4a5cf0", BLUE_D = "#3344c4", WHITE = "#fffdf5";
+  const BACKER_COLORS = ["#ff7a1f", "#fffdf5", "#4a5cf0", "#ffab2e"];
+  const POT = [
+    "..rrrrrrrrrr..", ".rrrrrrrrrrrr.", "..bbbbbbbbbb..", ".bbbbbbbbbbbb.", "bbbbbbbbbbbbbb", "bbbbbbbbbbbbbb",
+    "bbbbbbbbbbbbbb", "bbbbbbbbbbbbbd", ".bbbbbbbbbbdd.", "..bbbbbbbbdd..", "..dd......dd..",
+  ];
+  const BACKER = [".ccc.", "ccccc", "cecec", "ccccc", ".c.c."];
+
+  let cell = 12, rows = 60, W = 0, H = 0, heat = new Uint8Array(COLS * 60);
+  let potX = 13, potY = 40, srcRow = 39, ground = 51;
+  const s = { status: 0, power: 0, target: 0, surge: 0, backers: [], sparks: [], px: 0.5, py: 0.3, blink: 0, nextBlink: 2, more: 0 };
+  let last = 0, acc = 0, t = 0, tick = 0, running = false;
+
+  function resize() {
+    const r = canvas.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    W = r.width; H = r.height; cell = W / COLS;
+    const newRows = Math.max(24, Math.ceil(H / cell));
+    if (newRows !== rows) { rows = newRows; heat = new Uint8Array(COLS * rows); }
+    ground = Math.floor(H / cell) - 2; potY = ground - POT.length + 1; potX = Math.floor((COLS - 14) / 2); srcRow = potY - 1;
+    if (still) { for (let i = 0; i < 90; i++) stepFire(); draw(); }
+  }
+
+  function stepFire() {
+    const off = s.status === 0 || s.status === 3; // nothing loaded, or cancelled
+    const p = s.power + s.surge * 0.4;
+    const heat0 = off ? 0 : Math.min(36, 9 + 27 * Math.min(1, p));
+    const decayP = 0.95 - 0.57 * Math.min(1, p);
+    const half = 2 + Math.round(2 * Math.min(1, p)) + (s.surge > 0.2 ? 1 : 0);
+    const cx = potX + 7, sway = Math.sin(t * 0.9) * 0.18;
+    for (let x = 0; x < COLS; x++) {
+      const d = Math.abs(x + 0.5 - cx);
+      heat[srcRow * COLS + x] = d <= half ? Math.max(0, Math.round(heat0 - d * 2 - Math.random() * 3)) : 0;
+    }
+    if (off && Math.random() < 0.05) heat[srcRow * COLS + cx - 1 + ((Math.random() * 3) | 0)] = 7; // a stray ember
+    // Alternate the scan direction each row and tick; a fixed direction makes the plume lean one way.
+    tick++;
+    for (let y = 1; y <= srcRow; y++) for (let i = 0; i < COLS; i++) {
+      const x = (y + tick) & 1 ? i : COLS - 1 - i;
+      const h = heat[y * COLS + x], r = Math.random();
+      const dx = r < 0.3 + sway ? 1 : r > 0.7 + sway ? -1 : 0;
+      const tx = x + dx;
+      if (tx < 0 || tx >= COLS) continue;
+      heat[(y - 1) * COLS + tx] = h === 0 ? 0 : Math.max(0, h - (Math.random() < decayP ? 1 + (Math.random() < 0.12 ? 2 : 0) : 0));
+    }
+  }
+
+  const px = (cx, cy, color, w = 1, h = 1) => { ctx.fillStyle = color; ctx.fillRect(Math.floor(cx * cell), Math.floor(cy * cell), Math.ceil(w * cell), Math.ceil(h * cell)); };
+
+  function drawGrid() {
+    ctx.strokeStyle = "rgba(20,17,13,0.07)"; ctx.lineWidth = 1; ctx.beginPath();
+    for (let x = 0; x <= COLS; x++) { const X = Math.round(x * cell) + 0.5; ctx.moveTo(X, 0); ctx.lineTo(X, H); }
+    for (let y = 0; y <= rows; y++) { const Y = Math.round(y * cell) + 0.5; ctx.moveTo(0, Y); ctx.lineTo(W, Y); }
+    ctx.stroke();
+  }
+
+  function drawPot() {
+    const bob = still ? 0 : Math.sin(t * 2.2) * 0.06 * (s.status === 2 ? 2 : 1);
+    for (let y = 0; y < POT.length; y++) for (let x = 0; x < 14; x++) {
+      const c = POT[y][x]; if (c === ".") continue;
+      px(potX + x, potY + y + (y < POT.length - 1 ? bob : 0), c === "r" ? INK : c === "d" ? BLUE_D : BLUE);
+    }
+    const ey = potY + 4 + bob, eyes = [potX + 3, potX + 8];
+    const happy = s.status === 2, asleep = s.status === 0 || s.status === 3, shut = s.blink > 0;
+    for (const ex of eyes) {
+      if (happy) { px(ex, ey + 1, INK); px(ex + 1, ey, INK); px(ex + 2, ey + 1, INK); continue; }      // ^ ^
+      if (asleep || shut) { px(ex, ey + 1, INK, 3, 1); continue; }                                       // – –
+      px(ex, ey, WHITE, 3, 3);
+      const ox = (s.px - 0.5) * 1.6, oy = (s.py - 0.5) * 1.6;                                            // pupils follow the pointer
+      ctx.fillStyle = INK; ctx.fillRect((ex + 0.8 + ox) * cell, (ey + 0.8 + oy) * cell, cell * 1.4, cell * 1.4);
+    }
+    if (asleep && !still) { const z = (t * 0.5) % 1; ctx.globalAlpha = 1 - z; px(potX + 13 + z * 2, potY - 1 - z * 3, INK, 0.6, 0.6); ctx.globalAlpha = 1; }
+  }
+
+  const slotX = (i) => [potX - 6, potX + 15, potX - 12, potX + 21][i];
+
+  function drawBackers(now) {
+    const mouth = { x: (potX + 7) * cell, y: (potY + 0.5) * cell };
+    s.backers.forEach((b, i) => {
+      const age = Math.min(1, (now - b.born) / 520), e = still ? 1 : 1 - Math.pow(1 - age, 3);
+      const overshoot = still ? 0 : Math.sin(age * Math.PI) * 0.9;
+      const bx = slotX(i), by = ground - 4 + (1 - e) * 5 - overshoot;
+      const head = { x: (bx + 2.5) * cell, y: by * cell };
+      // thread from the backer to the pot, with an ember travelling along it while the campaign is open
+      const ctrl = { x: (head.x + mouth.x) / 2, y: Math.min(head.y, mouth.y) - cell * (7 + i * 1.5) };
+      ctx.globalAlpha = e; ctx.strokeStyle = "rgba(20,17,13,0.45)"; ctx.lineWidth = 1.25; ctx.setLineDash([cell * 0.5, cell * 0.5]);
+      ctx.beginPath(); ctx.moveTo(head.x, head.y - cell * 0.4); ctx.quadraticCurveTo(ctrl.x, ctrl.y, mouth.x, mouth.y); ctx.stroke(); ctx.setLineDash([]);
+      if (s.status === 1 && !still) {
+        const k = (now / 2400 + i * 0.27) % 1, u = 1 - k;
+        const qx = u * u * head.x + 2 * u * k * ctrl.x + k * k * mouth.x, qy = u * u * head.y + 2 * u * k * ctrl.y + k * k * mouth.y;
+        ctx.fillStyle = FIRE[2]; ctx.fillRect(qx - cell * 0.3, qy - cell * 0.3, cell * 0.6, cell * 0.6);
+      }
+      const hop = s.status === 2 && !still ? Math.abs(Math.sin(t * 5 + i)) * 0.7 : 0;
+      for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) {
+        const c = BACKER[y][x]; if (c === ".") continue;
+        px(bx + x, by + y - hop, c === "e" || (y === 4 && b.color === WHITE) ? INK : b.color); // the pale one gets dark feet so it reads on the sheet
+      }
+      if (b.color === WHITE) { ctx.strokeStyle = INK; ctx.lineWidth = 1; ctx.strokeRect(Math.floor(bx * cell) + 0.5, Math.floor((by - hop) * cell) + 0.5, Math.ceil(5 * cell) - 1, Math.ceil(4 * cell) - 1); }
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  function draw(now = performance.now()) {
+    ctx.clearRect(0, 0, W, H);
+    drawGrid();
+    for (let y = 0; y <= srcRow; y++) for (let x = 0; x < COLS; x++) {
+      const h = heat[y * COLS + x]; if (!h) continue;
+      px(x, y, FIRE[h < 5 ? 0 : h < 15 ? 1 : h < 27 ? 2 : 3]);
+    }
+    for (const k of s.sparks) { ctx.globalAlpha = Math.max(0, k.life); px(k.x, k.y, FIRE[k.c], 0.7, 0.7); } ctx.globalAlpha = 1;
+    px(0, ground + 1, "rgba(20,17,13,0.85)", COLS, 0.12);   // ground line
+    drawBackers(now); drawPot();
+  }
+
+  function frame(now) {
+    if (!running) return;
+    const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now; t += dt; acc += dt;
+    s.power += (s.target - s.power) * Math.min(1, dt * 2.2);          // eased, so the flame grows rather than jumps
+    s.surge = Math.max(0, s.surge - dt * 0.35);
+    s.nextBlink -= dt; if (s.nextBlink <= 0) { s.blink = 0.13; s.nextBlink = 2.5 + Math.random() * 3.5; }
+    s.blink = Math.max(0, s.blink - dt);
+    while (acc >= 1 / 26) { stepFire(); acc -= 1 / 26; }
+    for (const k of s.sparks) { k.x += k.vx * dt; k.y += k.vy * dt; k.vy += 3 * dt; k.life -= dt * 0.55; }
+    s.sparks = s.sparks.filter((k) => k.life > 0);
+    draw(now);
+    requestAnimationFrame(frame);
+  }
+  const start = () => { if (still || running) return; running = true; last = performance.now(); requestAnimationFrame(frame); };
+  const stop = () => { running = false; };
+
+  if (typeof ResizeObserver === "function") new ResizeObserver(resize).observe(canvas); else window.addEventListener("resize", resize);
+  window.addEventListener("pointermove", (e) => { const r = canvas.getBoundingClientRect(); s.px = Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1))); s.py = Math.max(0, Math.min(1, (e.clientY - r.top) / (r.height || 1))); }, { passive: true });
+  document.addEventListener("visibilitychange", () => (document.hidden ? stop() : start()));
+  resize(); start();
+
+  return {
+    /** status: 0 none, 1 open, 2 funded, 3 cancelled. progress 0..1. pledges: how many are signed. */
+    set({ status, progress, pledges }) {
+      s.status = status; s.target = status === 2 ? 1 : status === 1 ? Math.max(0, Math.min(1, progress)) * 0.85 : 0;
+      const want = Math.min(4, pledges), now = performance.now();
+      while (s.backers.length < want) s.backers.push({ born: now + s.backers.length * 90, color: BACKER_COLORS[s.backers.length % 4] });
+      s.backers.length = want; s.more = Math.max(0, pledges - 4);
+      if (still) { for (let i = 0; i < 90; i++) { s.power = s.target; stepFire(); } draw(); }
+    },
+    /** A pledge was just signed: a small flare, nothing more (no money has moved). */
+    pledge() { s.surge = Math.max(s.surge, 0.35); },
+    /** Settlement succeeded: the pot roars and throws sparks. */
+    burst() {
+      s.surge = 1;
+      for (let i = 0; i < 46; i++) s.sparks.push({ x: potX + 4 + Math.random() * 6, y: potY - 1, vx: (Math.random() - 0.5) * 16, vy: -8 - Math.random() * 14, life: 0.7 + Math.random() * 0.6, c: (Math.random() * 4) | 0 });
+    },
+  };
+})();
+
+// Keep the "Contract" link in the header pointing at whatever contract is in use.
+const syncContractLink = () => { const a = $("eranos").value.trim(); if (ethers.isAddress(a)) $("nav-contract").href = `${CHAIN.explorer}/address/${a}`; };
+
 // Defaults from the query string, then from a deployment record if present.
 const q = new URLSearchParams(location.search);
 if (q.get("eranos")) $("eranos").value = q.get("eranos");
 if (q.get("board")) $("board").value = q.get("board");
 // Hosted default for the pledge board (web/config.json); the field stays editable.
 fetch("./config.json").then((r) => (r.ok ? r.json() : null)).then((c) => { if (c?.board && !$("board").value) $("board").value = c.board; }).catch(() => {});
-fetch("../deployments/chain-44005.json").then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && !$("eranos").value) $("eranos").value = d.address; }).catch(() => {}).finally(listCampaigns);
+fetch("../deployments/chain-44005.json").then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && !$("eranos").value) $("eranos").value = d.address; }).catch(() => {}).finally(() => { syncContractLink(); listCampaigns(); });
 
 // Following the wallet: switching account or network in MetaMask re-connects, so one browser can play creator and backer.
 if (window.ethereum?.on) {
   window.ethereum.on("accountsChanged", () => { if (state.account) connect(); });
   window.ethereum.on("chainChanged", () => { if (state.account) connect(); });
 }
-$("eranos").addEventListener("change", listCampaigns);
+$("eranos").addEventListener("change", () => { syncContractLink(); listCampaigns(); });
 $("connect").onclick = connect; $("create").onclick = create; $("load").onclick = () => load();
 $("pledge").onclick = pledge; $("settle").onclick = settle; $("cancel").onclick = cancel;
 </script>
